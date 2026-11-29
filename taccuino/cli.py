@@ -23,7 +23,7 @@
   taccuino doctor                 checks requirements and configuration (read-only)
   taccuino setup [--yes …]        configures profile and model for this machine (see --help)
   taccuino download               downloads the models (ASR + diarization)
-  taccuino parakeet-build         builds the Parakeet library (whisper.cpp; needs git + cmake + a compiler)
+  taccuino parakeet-build         builds the native library: Parakeet and Whisper on CPU (git + cmake + a compiler)
   taccuino config [KEY [VALUE]]   shows/changes the settings
 
 The old Italian command names (riassumi, chiedi, sottotitoli, vocabolario) still work.
@@ -75,7 +75,7 @@ def _send(cmd: str):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taccuino", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--profile", help="parakeet | xe | npu | cpu")
+    ap.add_argument("--profile", help="parakeet | whisper-cpu | xe | npu | cpu")
     sub = ap.add_subparsers(dest="cmd")
     for c in ("daemon", "install-service", "uninstall-service", "quit", "status", "stop", "list", "devices",
               "download", "parakeet-build"):
@@ -83,8 +83,9 @@ def main(argv=None):
     sub.add_parser("doctor")
     st = sub.add_parser("setup")
     st.add_argument("--yes", action="store_true", help="apply without asking (required without a terminal)")
+    st.add_argument("--profile", default=argparse.SUPPRESS, help="parakeet | whisper-cpu | xe | npu | cpu")
     st.add_argument("--output-dir", default="", help="folder where notes are written")
-    st.add_argument("--model", default="", help="parakeet-q4 | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
+    st.add_argument("--model", default="", help="parakeet-q4 | turbo-q8-cpu | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
     st.add_argument("--download", action="store_true", help="download the ASR model")
     st.add_argument("--with-diarization", action="store_true", help="with --download: also download diarization")
     st.add_argument("--service", action="store_true", help="install the start-at-login service")
@@ -246,10 +247,10 @@ def main(argv=None):
     elif a.cmd == "download":
         from .engines import ensure_diarization_models, ensure_whisper
         print(ensure_whisper(s.asr[0])); print(*ensure_diarization_models(), sep="\n")
-        from .config import is_parakeet
-        from .native import lib_path
-        if is_parakeet(s.asr[0]) and not lib_path().exists():
-            print("Parakeet also needs its library: taccuino parakeet-build")
+        from .config import is_native
+        from .native import lib_status
+        if is_native(s.asr[0]) and (problem := lib_status()):
+            print(f"This model also needs the native library, which is {problem}")
 
     elif a.cmd == "parakeet-build":
         from .native import build
