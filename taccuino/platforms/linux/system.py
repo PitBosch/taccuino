@@ -1,4 +1,4 @@
-"""Linux: lock di file, percorsi, RAM."""
+"""Linux: file locks, paths, RAM."""
 from __future__ import annotations
 
 import fcntl
@@ -8,12 +8,12 @@ IS_WIN = False
 NO_WINDOW: dict = {}
 claude_exe_name = "claude"
 ffmpeg_hint = ""
-native_lib_name = "libtaccuino-asr.so"  # libreria Parakeet compilata da `taccuino parakeet-build`
+native_lib_name = "libtaccuino-asr.so"  # Parakeet library built by `taccuino parakeet-build`
 build_hint = "sudo apt install git cmake g++"
 
 
 def try_lock(f) -> bool:
-    """Lock esclusivo NON bloccante su un file aperto in scrittura. False se lo tiene un altro processo."""
+    """NON-blocking exclusive lock on a file open for writing. False if another process holds it."""
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True

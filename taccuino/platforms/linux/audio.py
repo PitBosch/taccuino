@@ -1,7 +1,7 @@
-"""Cattura audio su Linux (solo registrazione, mai riproduzione).
+"""Audio capture on Linux (recording only, never playback).
 
-ffmpeg legge due sorgenti PipeWire/PulseAudio e scrive un FLAC stereo 16 kHz
-(canale L = microfono, tu + chi è in stanza; canale R = audio di sistema, chi è in call).
+ffmpeg reads two PipeWire/PulseAudio sources and writes a 16 kHz stereo FLAC
+(L channel = microphone, you + people in the room; R channel = system audio, people on the call).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class Recorder:
                "[1:a]aresample=16000,pan=mono|c0=0.5*c0+0.5*c1[s];"
                "[m][s]join=inputs=2:channel_layout=stereo[out]",
                "-map", "[out]", "-ar", str(SR), "-c:a", "flac",
-               "-flush_packets", "1",  # scrive subito su disco: la console può trascrivere in tempo reale
+               "-flush_packets", "1",  # write to disk right away: the console can transcribe in real time
                str(self.out)]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE)
@@ -42,7 +42,7 @@ class Recorder:
         if not self.proc:
             return ""
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGINT)  # ffmpeg chiude il FLAC in modo pulito
+            self.proc.send_signal(signal.SIGINT)  # ffmpeg closes the FLAC cleanly
             try:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -52,4 +52,4 @@ class Recorder:
 
 def list_audio_devices() -> str:
     out = subprocess.run(["ffmpeg", "-hide_banner", "-sources", "pulse"], capture_output=True, text=True)
-    return "Sorgenti audio:\n" + (out.stdout or out.stderr)
+    return "Audio sources:\n" + (out.stdout or out.stderr)

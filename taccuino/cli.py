@@ -1,30 +1,32 @@
-"""taccuino — registra, diarizza e trascrive le riunioni in locale (Intel GPU/NPU); le note le scrive Claude Code.
+"""taccuino — records, diarizes and transcribes meetings locally (CPU or Intel GPU/NPU); Claude Code writes the notes.
 
-  taccuino                        console interattiva (riassumi ultimi 5 min, domande, note…)
-  taccuino riassumi [MIN]         riassume gli ultimi MIN minuti (default 5) della riunione
-  taccuino chiedi "domanda"       domanda a Claude sulla riunione in corso (o l'ultima)
-  taccuino sottotitoli            finestrina sempre in primo piano con la trascrizione live
-  taccuino daemon                 avvia il servizio sempre attivo (di solito via systemd / Utilità di pianificazione)
-  taccuino install-service        installa e avvia il servizio (systemd utente su Linux, attività all'accesso su Windows)
-  taccuino uninstall-service      ferma e rimuove il servizio
-  taccuino quit                   ferma il daemon (chiude bene la registrazione in corso)
-  taccuino status                 stato del daemon e app che usano il microfono
-  taccuino start ["titolo"]       avvia una registrazione manuale (es. riunione dal vivo)
-  taccuino stop                   ferma la registrazione in corso
-  taccuino split [DIR [MM:SS]]    senza argomenti: chiude la riunione e ne apre un'altra (call di fila);
-                                  con DIR: divide una registrazione (all'istante MM:SS, o dove decide Haiku)
-  taccuino note "testo"           appunto per il segretario (Haiku): nota + eventuale task Jira
-  taccuino jira [ok N|no N]       proposte Jira del segretario
-  taccuino vocabolario [--show]   Haiku compila il vocabolario (nomi, progetti, termini) dal vault Obsidian
-  taccuino process FILE|DIR       elabora un file audio/video o una cartella riunione
-  taccuino summarize DIR          rigenera solo le note di Claude
-  taccuino list                   ultime riunioni elaborate
-  taccuino devices                device OpenVINO e sorgenti audio
-  taccuino doctor                 controlla requisiti e configurazione (sola lettura)
-  taccuino setup [--yes …]        configura profilo e modello in base alla macchina (vedi --help)
-  taccuino download               scarica i modelli (Whisper + diarization)
-  taccuino parakeet-build         compila la libreria di Parakeet (whisper.cpp, serve git + cmake + compilatore)
-  taccuino config [KEY [VALUE]]   mostra/modifica le impostazioni
+  taccuino                        interactive console (recap the last 5 min, questions, notes…)
+  taccuino recap [MIN]            recaps the last MIN minutes (default 5) of the meeting
+  taccuino ask "question"         asks Claude about the current (or last) meeting
+  taccuino captions               small always-on-top window with the live transcript
+  taccuino daemon                 runs the always-on service (usually via systemd / Task Scheduler)
+  taccuino install-service        installs and starts the service (systemd user unit on Linux, login task on Windows)
+  taccuino uninstall-service      stops and removes the service
+  taccuino quit                   stops the daemon (closing the current recording cleanly)
+  taccuino status                 daemon state and apps using the microphone
+  taccuino start ["title"]        starts a manual recording (e.g. an in-person meeting)
+  taccuino stop                   stops the current recording
+  taccuino split [DIR [MM:SS]]    no arguments: closes the meeting and opens a new one (back-to-back calls);
+                                  with DIR: splits a recording (at MM:SS, or where Haiku decides)
+  taccuino note "text"            note for the secretary (Haiku): note + optional Jira task
+  taccuino jira [ok N|no N]       the secretary's Jira proposals
+  taccuino vocabulary [--show]    Haiku builds the vocabulary (names, projects, terms) from the Obsidian vault
+  taccuino process FILE|DIR       processes an audio/video file or a meeting folder
+  taccuino summarize DIR          regenerates only Claude's notes
+  taccuino list                   latest processed meetings
+  taccuino devices                OpenVINO devices and audio sources
+  taccuino doctor                 checks requirements and configuration (read-only)
+  taccuino setup [--yes …]        configures profile and model for this machine (see --help)
+  taccuino download               downloads the models (ASR + diarization)
+  taccuino parakeet-build         builds the Parakeet library (whisper.cpp; needs git + cmake + a compiler)
+  taccuino config [KEY [VALUE]]   shows/changes the settings
+
+The old Italian command names (riassumi, chiedi, sottotitoli, vocabolario) still work.
 """
 from __future__ import annotations
 
@@ -43,8 +45,12 @@ from .platforms import IS_WIN
 from .split import parse_ts
 from .config import CONTROL_PATH, DATA_DIR, MEETINGS_DIR, STATE_PATH, load_settings, save_settings
 
+# old Italian command names, kept so scripts and habits keep working
+ALIASES = {"riassumi": "recap", "chiedi": "ask", "sottotitoli": "captions", "vocabolario": "vocabulary"}
+
+
 def _state():
-    for _ in range(5):  # il daemon riscrive il file: per un istante può essere vuoto o incompleto
+    for _ in range(5):  # the daemon rewrites the file: for an instant it can be empty or partial
         try:
             st = json.loads(STATE_PATH.read_text())
             return st if time.time() - st.get("updated", 0) < 30 else None
@@ -57,14 +63,14 @@ def _state():
 
 def _send(cmd: str):
     if not _state():
-        sys.exit("Il daemon non è in esecuzione (taccuino install-service, oppure taccuino daemon).")
+        sys.exit("The daemon is not running (taccuino install-service, or taccuino daemon).")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     CONTROL_PATH.write_text(cmd)
     for _ in range(10):
         time.sleep(0.5)
         if not CONTROL_PATH.exists():
             return
-    sys.exit("Il daemon non ha risposto.")
+    sys.exit("The daemon did not answer.")
 
 
 def main(argv=None):
@@ -76,19 +82,20 @@ def main(argv=None):
         sub.add_parser(c)
     sub.add_parser("doctor")
     st = sub.add_parser("setup")
-    st.add_argument("--yes", action="store_true", help="applica senza chiedere (necessario senza terminale)")
-    st.add_argument("--output-dir", default="", help="cartella dove scrivere le note")
+    st.add_argument("--yes", action="store_true", help="apply without asking (required without a terminal)")
+    st.add_argument("--output-dir", default="", help="folder where notes are written")
     st.add_argument("--model", default="", help="parakeet-q4 | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
-    st.add_argument("--download", action="store_true", help="scarica il modello Whisper")
-    st.add_argument("--with-diarization", action="store_true", help="con --download: scarica anche la diarization")
-    st.add_argument("--service", action="store_true", help="installa il servizio all'accesso")
-    sub.add_parser("console").add_argument("--plain", action="store_true", help="console semplice, senza TUI")
-    sub.add_parser("riassumi").add_argument("minutes", nargs="?", default="5")
-    sub.add_parser("chiedi").add_argument("question", nargs="+")
-    sub.add_parser("sottotitoli")
+    st.add_argument("--download", action="store_true", help="download the ASR model")
+    st.add_argument("--with-diarization", action="store_true", help="with --download: also download diarization")
+    st.add_argument("--service", action="store_true", help="install the start-at-login service")
+    sub.add_parser("console").add_argument("--plain", action="store_true", help="simple console, no TUI")
+    sub.add_parser("recap", aliases=["riassumi"]).add_argument("minutes", nargs="?", default="5")
+    sub.add_parser("ask", aliases=["chiedi"]).add_argument("question", nargs="+")
+    sub.add_parser("captions", aliases=["sottotitoli"])
     sub.add_parser("live-worker").add_argument("dir")
     sub.add_parser("jira").add_argument("args", nargs="*")
-    v = sub.add_parser("vocabolario"); v.add_argument("--vault", default=""); v.add_argument("--show", action="store_true")
+    v = sub.add_parser("vocabulary", aliases=["vocabolario"])
+    v.add_argument("--vault", default=""); v.add_argument("--show", action="store_true")
     sp = sub.add_parser("split"); sp.add_argument("dir", nargs="?"); sp.add_argument("at", nargs="?")
     sub.add_parser("start").add_argument("title", nargs="?", default="")
     sub.add_parser("note").add_argument("text", nargs="+")
@@ -97,9 +104,10 @@ def main(argv=None):
     sub.add_parser("summarize").add_argument("dir")
     c = sub.add_parser("config"); c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
     a = ap.parse_args(argv)
+    a.cmd = ALIASES.get(a.cmd, a.cmd)
     if IS_WIN and not sys.flags.utf8_mode and a.cmd not in ("daemon", "process"):
-        print("⚠ Python non è in modalità UTF-8: esegui una volta `setx PYTHONUTF8 1` e riapri il terminale "
-              "(altrimenti accenti e note possono rovinarsi).", file=sys.stderr)
+        print("⚠ Python is not in UTF-8 mode: run `setx PYTHONUTF8 1` once and reopen the terminal "
+              "(otherwise accents and notes can get garbled).", file=sys.stderr)
     if a.profile:
         os.environ["TACCUINO_PROFILE"] = a.profile
     s = load_settings()
@@ -110,7 +118,7 @@ def main(argv=None):
             if plain:
                 raise ImportError
             from .tui import run
-        except ImportError:  # niente terminale (o prompt_toolkit mancante): console semplice
+        except ImportError:  # no terminal (or prompt_toolkit missing): simple console
             from .console import run
         run()
 
@@ -122,11 +130,11 @@ def main(argv=None):
         from .setup_wizard import setup
         setup(a.yes, a.output_dir, a.model, a.profile or "", a.download, a.service, a.with_diarization)
 
-    elif a.cmd == "vocabolario":
+    elif a.cmd == "vocabulary":
         from .vocab import VOCAB_PATH, build, terms
         if a.show:
             t = terms(s)
-            print(f"{len(t)} termini ({VOCAB_PATH}):\n" + ", ".join(t))
+            print(f"{len(t)} terms ({VOCAB_PATH}):\n" + ", ".join(t))
         else:
             build(s, Path(a.vault).expanduser() if a.vault else None)
 
@@ -138,14 +146,14 @@ def main(argv=None):
         from .live_worker import run
         run(a.dir)
 
-    elif a.cmd == "sottotitoli":
+    elif a.cmd == "captions":
         from .captions import run
         run()
 
-    elif a.cmd in ("riassumi", "chiedi"):
+    elif a.cmd in ("recap", "ask"):
         from .console import Console
         c = Console()
-        c.handle(f"r {a.minutes}") if a.cmd == "riassumi" else c.question(" ".join(a.question))
+        c.handle(f"r {a.minutes}") if a.cmd == "recap" else c.question(" ".join(a.question))
 
     elif a.cmd == "daemon":
         from .daemon import run
@@ -160,27 +168,27 @@ def main(argv=None):
         platforms.uninstall_service()
 
     elif a.cmd == "quit":
-        _send("quit"); print("daemon fermato")
+        _send("quit"); print("daemon stopped")
 
     elif a.cmd == "status":
         st = _state()
         if not st:
-            print("daemon: non attivo")
+            print("daemon: not running")
         else:
             if st["recording"]:
                 mins = (time.time() - st["since"]) / 60
-                print(f"● registrazione in corso da {mins:.1f} min ({'manuale' if st['manual'] else ', '.join(st['apps'])})")
+                print(f"● recording for {mins:.1f} min ({'manual' if st['manual'] else ', '.join(st['apps'])})")
             else:
-                print("○ in ascolto, nessuna riunione")
-            print(f"microfono usato da: {', '.join(st['mic_users']) or 'nessuno'}")
+                print("○ listening, no meeting")
+            print(f"microphone used by: {', '.join(st['mic_users']) or 'nobody'}")
             if st["processing"]:
-                print(f"elaborazione: {st['processing']} (+{st['queue']} in coda)")
-        print(f"profilo: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
+                print(f"processing: {st['processing']} (+{st['queue']} queued)")
+        print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
 
     elif a.cmd == "start":
-        _send(f"start {a.title}".strip()); print("● registrazione avviata")
+        _send(f"start {a.title}".strip()); print("● recording started")
     elif a.cmd == "split" and not a.dir:
-        _send("split"); print("✂ registrazione divisa: la nuova riunione comincia adesso")
+        _send("split"); print("✂ recording split: the new meeting starts now")
 
     elif a.cmd == "split":
         from .pipeline import process_meeting
@@ -190,12 +198,12 @@ def main(argv=None):
         if not mdir.is_absolute() and not mdir.exists():
             mdir = MEETINGS_DIR / a.dir
         if a.at:
-            cuts = [(parse_ts(a.at), "taglio manuale")]
+            cuts = [(parse_ts(a.at), "manual cut")]
         else:
-            print("Claude cerca dove comincia la riunione successiva …")
+            print("Claude is looking for where the next meeting starts …")
             cuts = find_splits(s, LiveTranscript(mdir, s).clean_lines())
             if not cuts:
-                sys.exit("Haiku non vede più riunioni in questa registrazione. Indica tu il punto: taccuino split DIR MM:SS")
+                sys.exit("Haiku sees only one meeting in this recording. Give the point yourself: taccuino split DIR MM:SS")
         parts = []
         for at, why in reversed(cuts):
             parts.insert(0, split_meeting(mdir, at, why))
@@ -203,14 +211,14 @@ def main(argv=None):
             print(process_meeting(d, s))
 
     elif a.cmd == "stop":
-        _send("stop"); print("■ registrazione fermata, elaborazione in coda")
+        _send("stop"); print("■ recording stopped, processing queued")
 
     elif a.cmd == "note":
         from .console import Console
         Console().handle("n " + " ".join(a.text))
         time.sleep(0.2)
         import threading
-        for t in threading.enumerate():  # aspetta il segretario prima di uscire
+        for t in threading.enumerate():  # wait for the secretary before exiting
             if t is not threading.main_thread():
                 t.join(timeout=120)
 
@@ -221,7 +229,7 @@ def main(argv=None):
             state = "✓" if meta.get("output") else "…"
             rows.append(f"{state} {datetime.fromtimestamp(meta['started']):%d/%m %H:%M}  "
                         f"{meta.get('title') or '-':40.40}  {meta.get('output', m.parent)}")
-        print("\n".join(rows) or "nessuna riunione")
+        print("\n".join(rows) or "no meetings")
 
     elif a.cmd == "devices":
         import openvino as ov
@@ -229,11 +237,11 @@ def main(argv=None):
         for d in core.available_devices:
             print(f"{d:6} {core.get_property(d, 'FULL_DEVICE_NAME')}")
         if "NPU" not in core.available_devices:
-            print("NPU    non trovata (serve Core Ultra + driver NPU Intel"
+            print("NPU    not found (needs a Core Ultra + Intel NPU driver"
                   f"{'' if IS_WIN else ': intel/linux-npu-driver'})")
         print("\n" + platforms.list_audio_devices())
         if not shutil.which("ffmpeg"):
-            print("\n⚠ ffmpeg non trovato nel PATH" + (f" ({platforms.ffmpeg_hint})" if platforms.ffmpeg_hint else ""))
+            print("\n⚠ ffmpeg not found in PATH" + (f" ({platforms.ffmpeg_hint})" if platforms.ffmpeg_hint else ""))
 
     elif a.cmd == "download":
         from .engines import ensure_diarization_models, ensure_whisper
@@ -241,7 +249,7 @@ def main(argv=None):
         from .config import is_parakeet
         from .native import lib_path
         if is_parakeet(s.asr[0]) and not lib_path().exists():
-            print("Per Parakeet serve anche la libreria: taccuino parakeet-build")
+            print("Parakeet also needs its library: taccuino parakeet-build")
 
     elif a.cmd == "parakeet-build":
         from .native import build

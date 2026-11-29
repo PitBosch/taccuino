@@ -1,7 +1,7 @@
-"""Interfaccia in stile Claude Code (prompt_toolkit): output che scorre sopra, box di input arrotondato in basso,
-barra di stato, spinner mentre Haiku pensa, comandi /slash con suggerimenti.
+"""Claude Code-style interface (prompt_toolkit): output scrolling above, rounded input box at the bottom,
+status bar, spinner while Haiku thinks, /slash commands with suggestions.
 
-Riusa tutta la logica di `console.Console` (streaming live, correzione con Haiku, comandi): qui c'è solo la vista.
+Reuses all the logic of `console.Console` (live streaming, Haiku corrections, commands): only the view is here.
 """
 from __future__ import annotations
 
@@ -26,35 +26,36 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 
 from .config import DATA_DIR
-from .console import BOLD, DIM, Console
+from .console import BOLD, DIM, HELP_CMDS, QUIT_CMDS, Console
 
-# (comando, argomenti, descrizione) — mostrati nel menu sotto il box quando scrivi "/"
+# (command, arguments, description) — shown in the menu below the box when you type "/"
 COMMANDS = [
-    ("/riassumi", "[min]", "riassumi gli ultimi N minuti (default 5)"),
-    ("/trascrizione", "[min]", "trascrizione degli ultimi N minuti"),
-    ("/nota", "<testo>", "appunto per il segretario (Haiku): nota + task Jira"),
-    ("/jira", "[ok N|no N]", "proposte Jira del segretario: crea o scarta"),
-    ("/start", "[titolo]", "avvia una registrazione manuale"),
-    ("/stop", "", "ferma la registrazione"),
-    ("/split", "[titolo]", "chiude la riunione e ne apre subito un'altra (call di fila)"),
-    ("/live", "", "mostra/nasconde la trascrizione live"),
-    ("/stato", "", "stato del daemon"),
-    ("/help", "", "elenco dei comandi"),
-    ("/esci", "", "chiudi taccuino"),
+    ("/recap", "[min]", "recap the last N minutes (default 5)"),
+    ("/transcript", "[min]", "transcript of the last N minutes"),
+    ("/note", "<text>", "note for the secretary (Haiku): note + Jira tasks"),
+    ("/jira", "[ok N|no N]", "the secretary's Jira proposals: create or drop"),
+    ("/start", "[title]", "start a manual recording"),
+    ("/stop", "", "stop the recording"),
+    ("/split", "[title]", "close the meeting and open another right away (back-to-back calls)"),
+    ("/live", "", "show/hide the live transcript"),
+    ("/status", "", "daemon status"),
+    ("/help", "", "list of commands"),
+    ("/quit", "", "close taccuino"),
 ]
 
-HELP = """Comandi (anche senza slash: r, t, n, s, h, q)
-  /riassumi [min]     riassume gli ultimi N minuti (default 5)        r 10
-  /trascrizione [min] trascrizione degli ultimi N minuti              t 2
-  /nota <testo>       appunto per il segretario                       n budget da rivedere
-                      "n crea task: …" crea subito un task sul tuo Jira; altrimenti lo propone
-  /jira [ok N|no N]   proposte Jira: elenco · crea · scarta           jira ok 1
-  /start [titolo]     registrazione manuale · /stop la ferma
-  /split [titolo]     call di fila: chiude questa riunione e ne apre subito un'altra
-  /live               mostra/nasconde la trascrizione live
-  /stato · /help · /esci
-Qualsiasi altra frase è una domanda a Claude Haiku sulla riunione (in corso o l'ultima).
-Tab completa i comandi · ↑↓ cronologia · Esc annulla la risposta in arrivo · Ctrl-D esce"""
+HELP = """Commands (also without the slash: r, t, n, s, h, q)
+  /recap [min]        recap of the last N minutes (default 5)         r 10
+  /transcript [min]   transcript of the last N minutes                t 2
+  /note <text>        note for the secretary                          n budget to review
+                      "n create task: …" creates a task on your Jira right away; otherwise it is proposed
+  /jira [ok N|no N]   Jira proposals: list · create · drop            jira ok 1
+  /start [title]      manual recording · /stop stops it
+  /split [title]      back-to-back calls: close this meeting and open another right away
+  /live               show/hide the live transcript
+  /status · /help · /quit
+Any other sentence is a question to Claude Haiku about the meeting (in progress or the last one).
+Tab completes commands · ↑↓ history · Esc cancels the incoming answer · Ctrl-D quits"""
+WORKING = "Working"
 
 SPIN = "·✢✳✶✻✽✻✶✳✢"
 ORANGE = "\033[38;5;209m"
@@ -80,7 +81,7 @@ class TUI(Console):
     def __init__(self):
         super().__init__()
         self.jobs: queue.Queue[str] = queue.Queue()
-        self.busy: str | None = None       # etichetta dello spinner
+        self.busy: str | None = None       # spinner label
         self.busy_since = 0.0
         self._cancel = threading.Event()
         self.menu_sel = 0
@@ -89,9 +90,9 @@ class TUI(Console):
                           accept_handler=self._accept, on_text_changed=lambda _: setattr(self, "menu_sel", 0))
         self.app = self._build()
 
-    # ---------- output (sopra il box) ----------
+    # ---------- output (above the box) ----------
     def _emit(self, text: str):
-        print(text, flush=True)  # patch_stdout lo stampa sopra l'interfaccia
+        print(text, flush=True)  # patch_stdout prints it above the interface
         self._refresh()
 
     def _refresh(self):
@@ -114,14 +115,14 @@ class TUI(Console):
         text = re.sub(r"\*\*(.+?)\*\*", lambda m: BOLD(m.group(1)), text.strip())
         w = max(30, self.app.output.get_size().columns - 3)
         rows = []
-        for r in text.split("\n"):  # a capo con rientro, come Claude Code
+        for r in text.split("\n"):  # wrap with indent, like Claude Code
             ind = re.match(r"^(\s*(?:[-*•]|\d+[.)])?\s*)", r).group(1)
             rows += textwrap.wrap(r, w, subsequent_indent=" " * len(ind)) or [""]
         body = "\n".join(("⏺ " if i == 0 else "  ") + r for i, r in enumerate(rows))
         self._emit(body + "\n" + DIM(f"  ({secs:.0f}s · Haiku)") + "\n")
 
     def _draw(self, permanent=(), draft=None):
-        """Righe live definitive → scrollback; la bozza resta nella riga grigia sopra il box."""
+        """Final live lines → scrollback; the draft stays in the grey line above the box."""
         if draft is not None:
             self.draft = draft
         for p in permanent:
@@ -129,7 +130,7 @@ class TUI(Console):
         self._refresh()
 
     @contextlib.contextmanager
-    def thinking(self, label: str = "Sto pensando"):
+    def thinking(self, label: str = "Thinking"):
         prev = self.busy
         self.busy, self.busy_since = label, time.time()
         self._refresh()
@@ -142,30 +143,30 @@ class TUI(Console):
     def cancelled(self) -> bool:
         return self._cancel.is_set()
 
-    # ---------- comandi (in un thread: l'interfaccia resta reattiva) ----------
+    # ---------- commands (in a thread: the interface stays responsive) ----------
     def _accept(self, buf: Buffer) -> bool:
         text = buf.text.strip()
         if not text:
             return False
         self._emit(f"{GREY}> {text}{RESET}")
         v = text.split(" ", 1)[0].lower().lstrip("/")
-        if v in ("q", "esci", "exit", "quit"):  # subito, anche se un altro comando è in corso
+        if v in QUIT_CMDS:  # right away, even if another command is running
             self.app.exit()
-        elif v in ("h", "aiuto", "help", "?"):
+        elif v in HELP_CMDS:
             self.info(HELP)
         elif v == "live":
             super().handle(text)
         else:
             if self.busy:
-                self.info("in coda dopo il comando in corso…")
+                self.info("queued after the running command…")
             self.jobs.put(text)
-        return False  # svuota il buffer (e lo salva in cronologia)
+        return False  # clears the buffer (and saves it to history)
 
     def _worker(self):
         while True:
             text = self.jobs.get()
             self._cancel.clear()
-            self.busy, self.busy_since = "Elaboro", time.time()
+            self.busy, self.busy_since = WORKING, time.time()
             self._refresh()
             try:
                 if not self.handle(text):
@@ -174,19 +175,19 @@ class TUI(Console):
             except SystemExit as e:
                 self.error(str(e))
             except Exception as e:  # noqa: BLE001
-                self.error(f"errore: {e}")
+                self.error(f"error: {e}")
             finally:
                 self.busy = None
                 self._refresh()
 
     def handle(self, line: str) -> bool:
         v = line.strip().split(" ", 1)[0].lower()
-        if v in ("h", "aiuto", "help", "?", "/h", "/aiuto", "/help", "/?"):
+        if v.lstrip("/") in HELP_CMDS:
             self.info(HELP)
             return True
         return super().handle(line)
 
-    # ---------- vista ----------
+    # ---------- view ----------
     def _matches(self) -> list[tuple[str, str, str]]:
         t = self.buf.text
         if not t.startswith("/") or " " in t:
@@ -196,25 +197,25 @@ class TUI(Console):
     def _status(self):
         st = self._state()
         if not st:
-            left = [("class:rec", " ✕ daemon spento"), ("class:footer", " · taccuino install-service")]
+            left = [("class:rec", " ✕ daemon off"), ("class:footer", " · taccuino install-service")]
         elif st["recording"]:
             el = int(time.time() - st["since"])
-            apps = ", ".join(st.get("apps") or []) or ("manuale" if st.get("manual") else "")
+            apps = ", ".join(st.get("apps") or []) or ("manual" if st.get("manual") else "")
             left = [("class:rec", f" ● REC {el // 60:02d}:{el % 60:02d}"),
                     ("class:footer", f" · {apps}" if apps else "")]
         else:
-            left = [("class:footer", " ○ in ascolto")]
+            left = [("class:footer", " ○ listening")]
         if st and st.get("processing"):
             q = st.get("queue") or 0
-            left.append(("class:footer", f" · ⟳ elaborazione{f' (+{q})' if q else ''}"))
+            left.append(("class:footer", f" · ⟳ processing{f' (+{q})' if q else ''}"))
         if not self.show_live:
-            left.append(("class:footer", " · live nascosto"))
+            left.append(("class:footer", " · live hidden"))
         return left
 
     def _spinner(self):
         el = time.time() - self.busy_since
         g = SPIN[int(el * 8) % len(SPIN)]
-        esc = " · esc per annullare" if self.busy != "Elaboro" else ""
+        esc = " · esc to cancel" if self.busy != WORKING else ""
         return ANSI(f"{ORANGE}{g} {self.busy}…{RESET} {GREY}({el:.0f}s{esc}){RESET}")
 
     def _draft_text(self):
@@ -261,10 +262,10 @@ class TUI(Console):
 
         @kb.add("escape", eager=True)
         def _(e):
-            if self.busy and self.busy != "Elaboro":
+            if self.busy and self.busy != WORKING:
                 self._cancel.set()
                 self.busy = None
-                self.info("annullato")
+                self.info("cancelled")
             elif self.buf.text:
                 self.buf.reset()
 
@@ -273,7 +274,7 @@ class TUI(Console):
             if self.buf.text:
                 self.buf.reset()
             else:
-                self.info("Ctrl-D o /esci per uscire")
+                self.info("Ctrl-D or /quit to quit")
 
         @kb.add("c-d")
         def _(e):
@@ -283,7 +284,7 @@ class TUI(Console):
         def hint():
             if self.buf.text:
                 return []
-            return [("class:placeholder", "r riassumi · t trascrizione · n nota · /help  —  o fai una domanda")]
+            return [("class:placeholder", "r recap · t transcript · n note · /help  —  or ask a question")]
 
         border = "class:border"
         box = HSplit([
@@ -293,7 +294,7 @@ class TUI(Console):
                 Window(FormattedTextControl([(border, "│ ")]), width=2),
                 Window(BufferControl(self.buf, input_processors=[
                     BeforeInput([("class:prompt", "> ")]),
-                    AfterInput(lambda: hint())]),  # suggerimento grigio quando il box è vuoto
+                    AfterInput(lambda: hint())]),  # grey hint when the box is empty
                     height=1, wrap_lines=False),
                 Window(width=2, content=FormattedTextControl([(border, " │")])),
             ], height=1),
@@ -316,15 +317,15 @@ class TUI(Console):
                            full_screen=False, mouse_support=False, refresh_interval=0.25, erase_when_done=True)
 
     def run(self):
-        print(BOLD("✻ taccuino") + DIM("  note di riunione locali · /help per i comandi"))
+        print(BOLD("✻ taccuino") + DIM("  local meeting notes · /help for the commands"))
         st = self._state()
         if not st:
-            print(DIM("  ⎿  ") + "\033[31mil daemon non è attivo:\033[0m taccuino install-service")
+            print(DIM("  ⎿  ") + "\033[31mthe daemon is not running:\033[0m taccuino install-service")
         mdir, st = self.meeting()
         if st and st["recording"] and mdir:
             behind = (time.time() - st["since"]) - self._lt(mdir).cursor
             if behind > 60:
-                print(DIM(f"  ⎿  recupero {behind / 60:.0f} min di audio già registrato…"))
+                print(DIM(f"  ⎿  catching up on {behind / 60:.0f} min of audio already recorded…"))
         print()
         threading.Thread(target=self._bg, daemon=True).start()
         threading.Thread(target=self._worker, daemon=True).start()

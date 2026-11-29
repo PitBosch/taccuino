@@ -1,10 +1,10 @@
-"""Processo lanciato dal daemon per la durata di una call: `taccuino live-worker DIR`.
+"""Process started by the daemon for the length of a call: `taccuino live-worker DIR`.
 
-- trascrive in streaming (bozza + frasi fissate) e fa correggere a Haiku nelle pause, così console e
-  sottotitoli si limitano a leggere i file e si aprono all'istante;
-- ogni `live_notes_minutes` Haiku legge cosa si è detto e aggiunge APPUNTI mirati alla nota della riunione,
-  già nella sottocartella giusta di ~/Documents/Taccuino (la sceglie Claude alla prima passata).
-A fine call il daemon lo ferma e la pipeline completa (diarization + note finali) riscrive la stessa nota.
+- transcribes in streaming (draft + committed sentences) and has Haiku correct them in the pauses, so console and
+  captions only read files and open instantly;
+- every `live_notes_minutes` Haiku reads what was said and adds focused NOTES to the meeting note,
+  already in the right subfolder of ~/Documents/Taccuino (Claude chooses it on the first pass).
+At the end of the call the daemon stops it and the full pipeline (final notes) rewrites the same note.
 """
 from __future__ import annotations
 
@@ -20,43 +20,44 @@ from .config import load_settings
 from .live import Cleaner, LiveTranscript
 from .pipeline import fmt_ts
 
-NOTES_PROMPT = """Stai seguendo in diretta una riunione dell'utente ("Io"; "Call", "Call A", "Call B", … o un nome =
-partecipanti remoti; le voci "Call X" sono riconosciute dal suono e possono sbagliare).
-Ogni pochi minuti ricevi il transcript nuovo (automatico, già ripulito, può avere errori) e prendi appunti.
+NOTES_PROMPT = """You are following one of the user's meetings live ("Me"; "Call", "Call A", "Call B", … or a name =
+remote participants; the "Call X" voices are recognised from the sound and can be wrong).
+Every few minutes you get the new transcript (automatic, already cleaned, may contain errors) and take notes.
 
-Scrivi SOLO appunti nuovi, mirati e precisi, che all'utente servirà ritrovare: decisioni, impegni e cose da fare
-(chi/cosa/entro quando), numeri, date, nomi, problemi emersi, domande rimaste aperte, cambi di argomento importanti.
-Niente frasi generiche ("si è discusso di…"), niente ripetizioni di appunti già presi, niente invenzioni.
-Non commentare la qualità della trascrizione e non scrivere che qualcosa "non è chiaro": se un punto è troppo
-confuso per essere utile, semplicemente non annotarlo. Nelle azioni ometti "quando" se non è stato detto.
-Se nel transcript nuovo non c'è nulla che meriti un appunto, rispondi solo: NIENTE
+Write ONLY new, focused and precise notes the user will want to find again: decisions, commitments and to-dos
+(who/what/by when), numbers, dates, names, problems raised, open questions, important changes of topic.
+No generic sentences ("there was a discussion about…"), no repeating notes already taken, no inventions.
+Do not comment on the transcription quality and do not write that something "is not clear": if a point is too
+confused to be useful, simply do not note it. In actions omit "when" if it was not said.
+If there is nothing in the new transcript worth a note, reply only: NOTHING
 
-Vocabolario (grafia corretta di nomi e termini ricorrenti): {vocab}
+Vocabulary (correct spelling of recurring names and terms): {vocab}
 
 {folder_rule}
-Rispondi in questo formato (lingua della riunione):
-TITOLO: <titolo provvisorio, max 8 parole>
-CARTELLA: <sottocartella>
-- <appunto>
-- [ ] <azione: chi — cosa[ — entro quando]>
+Reply in this format, with titles and notes written in the language of the meeting (keywords stay in English):
+TITLE: <provisional title, max 8 words>
+FOLDER: <subfolder>
+- <note>
+- [ ] <action: who — what[ — by when]>
 
-Non usare strumenti.
+Do not use tools.
 
-APPUNTI GIÀ PRESI:
+NOTES ALREADY TAKEN:
 {prev}
 
-APPUNTI DELL'UTENTE:
+THE USER'S NOTES:
 {user}
 
-TRANSCRIPT NUOVO ({span}):
+NEW TRANSCRIPT ({span}):
 {new}
 """
 
-FOLDER_FIRST = """Scegli anche CARTELLA, la sottocartella dove archiviare la nota: una di quelle esistenti se la
-riunione ci rientra (stesso progetto, cliente, team o argomento), altrimenti una nuova, breve e abbastanza generica
-da raccogliere riunioni future simili (es. "Lavoro/Progetto Alfa", "Clienti/Rossi"). Max 2 livelli.
-Cartelle esistenti: {folders}"""
-FOLDER_KEEP = 'Cartella attuale: "{folder}". Ripetila uguale, a meno che sia chiaramente sbagliata.'
+FOLDER_FIRST = """Also choose FOLDER, the subfolder where the note is filed: one of the existing ones if the
+meeting fits (same project, client, team or topic), otherwise a new one, short and generic enough to hold
+similar future meetings (e.g. "Work/Project Alpha", "Clients/Acme"). Max 2 levels.
+Existing folders: {folders}"""
+FOLDER_KEEP = 'Current folder: "{folder}". Repeat it unchanged, unless it is clearly wrong.'
+NONE = "(none)"
 
 
 class LiveNotes:
@@ -64,7 +65,7 @@ class LiveNotes:
         self.lt, self.s = lt, lt.s
         self.mdir = lt.mdir
         self.path = self.mdir / "live_notes.md"
-        self.upto = 0.0  # fin dove (secondi) il transcript è già stato letto
+        self.upto = 0.0  # up to where (seconds) the transcript has already been read
         self.last = time.time()
 
     def _meta(self) -> dict:
@@ -86,39 +87,39 @@ class LiveNotes:
         self.last = time.time()
         lines = [l for l in self.lt.clean_lines() if l.end > self.upto]
         words = sum(len(l.text.split()) for l in lines)
-        if words < (5 if final else 25):  # troppo poco per valere un appunto
+        if words < (5 if final else 25):  # too little to be worth a note
             return
         meta = self._meta()
         folder = meta.get("folder", "")
         root = Path(self.s.output_dir)
-        prev = self.path.read_text().strip() if self.path.exists() else "(nessuno)"
+        prev = self.path.read_text().strip() if self.path.exists() else NONE
         from .pipeline import user_notes_of
-        user = user_notes_of(self.mdir) or "(nessuno)"
+        user = user_notes_of(self.mdir) or NONE
         span = f"{fmt_ts(lines[0].start)}–{fmt_ts(lines[-1].end)}"
         new = "\n".join(f"[{fmt_ts(l.start)}] {l.speaker}: {l.text}" for l in lines)
-        if not folder:  # prima passata: Haiku guarda cosa c'è nell'archivio e sceglie (con motivo)
+        if not folder:  # first pass: Haiku looks at what is in the archive and chooses (with a reason)
             try:
-                folder, why = choose_folder(self.s, new, user if user != "(nessuno)" else "")
+                folder, why = choose_folder(self.s, new, user if user != NONE else "")
                 self._update_meta(folder=folder, folder_reason=why)
-                self.lt.refresh_vocab()  # da ora Whisper usa il vocabolario di quella cartella
+                self.lt.refresh_vocab()  # from now on the ASR uses that folder's vocabulary
             except Exception as e:  # noqa: BLE001
-                print(f"scelta cartella: {e}", flush=True)  # ripiego: la sceglie la chiamata degli appunti
+                print(f"folder choice: {e}", flush=True)  # fallback: the notes call chooses it
         rule = FOLDER_KEEP.format(folder=folder) if folder else FOLDER_FIRST.format(
-            folders=", ".join(f'"{f}"' for f in existing_folders(root, self.s.exclude_folders)) or "(nessuna)")
+            folders=", ".join(f'"{f}"' for f in existing_folders(root, self.s.exclude_folders)) or NONE)
         try:
             from .vocab import prompt_text
             out = run_claude(self.s, NOTES_PROMPT.format(folder_rule=rule, vocab=prompt_text(self.s, folder=folder or None) or "-", prev=prev[-4000:], user=user,
                                                          span=span, new=new), timeout=120)
         except Exception as e:  # noqa: BLE001
-            print(f"appunti live: Claude non disponibile ({e})", flush=True)
+            print(f"live notes: Claude not available ({e})", flush=True)
             return
         self.upto = lines[-1].end
         title, bullets = meta.get("live_title", ""), []
         for row in out.splitlines():
             r = row.strip()
-            if m := re.match(r"^\W*TITOLO\W*:\s*(.+)$", r, re.I):
+            if m := re.match(r"^\W*(?:TITLE|TITOLO)\W*:\s*(.+)$", r, re.I):
                 title = m.group(1).strip().strip('"*# ')
-            elif m := re.match(r"^\W*CARTELLA\W*:\s*(.+)$", r, re.I):
+            elif m := re.match(r"^\W*(?:FOLDER|CARTELLA)\W*:\s*(.+)$", r, re.I):
                 folder = folder or clean_folder(m.group(1).strip().strip('"*`'))
             elif r.startswith(("- ", "* ", "• ")):
                 bullets.append("- " + r[2:].strip())
@@ -126,27 +127,27 @@ class LiveNotes:
             with open(self.path, "a") as f:
                 f.write(f"\n**{span}**\n" + "\n".join(bullets) + "\n")
         self._update_meta(folder=folder, live_title=title)
-        if self.path.exists():  # la nota provvisoria nasce solo quando c'è almeno un appunto
+        if self.path.exists():  # the provisional note is created only once there is at least one note
             self._write_note(title, folder)
-        print(f"appunti live: +{len(bullets)} ({span}) → {folder or '.'}", flush=True)
+        print(f"live notes: +{len(bullets)} ({span}) → {folder or '.'}", flush=True)
 
     def _write_note(self, title: str, folder: str):
-        """Nota provvisoria nella cartella scelta; a fine call la pipeline la riscrive completa."""
+        """Provisional note in the chosen folder; at the end of the call the pipeline rewrites it in full."""
         from .pipeline import _slug
         meta = self._meta()
         started = datetime.fromtimestamp(meta.get("started", time.time()))
         old = Path(meta["output"]) if meta.get("output") else None
         want = Path(self.s.output_dir) / folder
-        out = old if old and old.parent == want else want / f"{started:%Y-%m-%d %H.%M} - {_slug(title or 'Riunione')}.md"
+        out = old if old and old.parent == want else want / f"{started:%Y-%m-%d %H.%M} - {_slug(title or 'Meeting')}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
-        notes = self.path.read_text().strip() if self.path.exists() else "_(ancora nessun appunto)_"
+        notes = self.path.read_text().strip() if self.path.exists() else "_(no notes yet)_"
         why = meta.get("folder_reason")
-        where = f"*Cartella `{folder or '/'}`: {why}*\n\n" if why else ""
-        out.write_text(f"# {title or 'Riunione'}\n\n*{started:%d/%m/%Y %H:%M} · in corso…*\n\n{where}"
-                       f"## Appunti di Claude durante la riunione\n{notes}\n")
+        where = f"*Folder `{folder or '/'}`: {why}*\n\n" if why else ""
+        out.write_text(f"# {title or 'Meeting'}\n\n*{started:%d/%m/%Y %H:%M} · in progress…*\n\n{where}"
+                       f"## Claude's notes during the meeting\n{notes}\n")
         if old != out:
             if old and old.exists():
-                old.unlink()  # la cartella è cambiata: sposta la nota provvisoria
+                old.unlink()  # the folder changed: move the provisional note
             self._update_meta(output=str(out))
 
 
@@ -174,8 +175,8 @@ def run(mdir: str):
 
     lt.beat()
     lt.load()
-    print(f"live: trascrizione in streaming di {Path(mdir).name}", flush=True)
-    stop_file = lt.mdir / "live.stop"  # il daemon lo crea a fine call (funziona anche su Windows)
+    print(f"live: streaming transcription of {Path(mdir).name}", flush=True)
+    stop_file = lt.mdir / "live.stop"  # the daemon creates it at the end of the call (works on Windows too)
     while not stop.is_set():
         if stop_file.exists():
             break
@@ -192,20 +193,20 @@ def run(mdir: str):
         if not cleaning.is_set() and Cleaner(lt).due(last_speech):
             bg(cleaning, Cleaner(lt).run)
         if notes.due() and not noting.is_set() and not cleaning.is_set():
-            def clean_then_note():  # stesso giro: prima corregge, poi prende appunti sul testo corretto
+            def clean_then_note():  # same round: first correct, then take notes on the corrected text
                 Cleaner(lt).run()
                 notes.run()
             bg(noting, clean_then_note)
         stop.wait(0.25 if watched else 0.6)
-    # fine call: ultima correzione e ultimo giro di appunti, poi esci (la pipeline finale fa il resto)
+    # end of call: last correction and last round of notes, then exit (the final pipeline does the rest)
     for ev in (cleaning, noting):
         while ev.is_set():
             time.sleep(0.2)
     try:
-        lt.update(final=True)  # l'ultimo pezzo di audio dopo l'ultima pausa
+        lt.update(final=True)  # the last bit of audio after the last pause
         Cleaner(lt).run()
         notes.run(final=True)
     except Exception as e:  # noqa: BLE001
-        print(f"live: chiusura: {e}", flush=True)
+        print(f"live: closing: {e}", flush=True)
     (lt.mdir / "live.driver").unlink(missing_ok=True)
     stop_file.unlink(missing_ok=True)

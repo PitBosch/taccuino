@@ -1,9 +1,9 @@
-"""Daemon sempre attivo: registra le riunioni quando un'app usa il microfono e le elabora alla fine.
+"""Always-on daemon: records meetings while an app uses the microphone and processes them at the end.
 
-Controllo manuale (anche per riunioni dal vivo, senza app):
-  taccuino start "titolo"  → scrive "start" nel file di controllo
+Manual control (also for in-person meetings, without an app):
+  taccuino start "title"   → writes "start" to the control file
   taccuino stop            → "stop"
-  taccuino note "testo"    → aggiunge un appunto alla riunione in corso
+  taccuino note "text"     → adds a note to the current meeting
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ class Meeting:
     def save_meta(self):
         p = self.dir / "meta.json"
         try:
-            meta = json.loads(p.read_text())  # conserva cartella/nota scritte dal live worker
+            meta = json.loads(p.read_text())  # keep the folder/note written by the live worker
         except (FileNotFoundError, ValueError):
             meta = {}
         meta.update(started=self.started, manual=self.manual, title=self.title, apps=sorted(self.apps))
@@ -64,19 +64,19 @@ class Daemon:
         self.vocab_check, self.vocab_proc = 0.0, None
         threading.Thread(target=self._worker, daemon=True).start()
 
-    # ---------- registrazione ----------
+    # ---------- recording ----------
     def start(self, manual: bool, title="", apps=None):
         if self.meeting:
             return
         m = Meeting(manual, title, apps)
         m.rec = Recorder(self.s.mic_source, self.s.system_source, m.dir / "audio.flac")
         m.rec.start()
-        if self.s.live_transcribe:  # trascrizione + appunti live in un processo a parte
+        if self.s.live_transcribe:  # live transcription + notes in a separate process
             out = sys.stdout if IS_WIN and hasattr(sys.stdout, "fileno") else None
             m.live = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "taccuino.cli", "live-worker", str(m.dir)],
                                       stdin=subprocess.DEVNULL, stdout=out, stderr=out, **NO_WINDOW)
         self.meeting = m
-        log(f"● registrazione avviata ({'manuale' if manual else ', '.join(m.apps)}) → {m.dir.name}")
+        log(f"● recording started ({'manual' if manual else ', '.join(m.apps)}) → {m.dir.name}")
 
     def stop(self, reason=""):
         m = self.meeting
@@ -94,14 +94,14 @@ class Daemon:
                 m.live.kill()
                 m.live.wait()
             else:
-                (m.dir / "live.stop").touch()  # il worker fa l'ultimo giro di correzione/appunti, poi esce
+                (m.dir / "live.stop").touch()  # the worker does a last round of corrections/notes, then exits
         if short:
-            log(f"■ registrazione di {dur:.0f}s scartata (troppo corta)")
-            shutil.rmtree(m.dir, ignore_errors=True)  # su Windows un file aperto (es. dalla console) non blocca il daemon
+            log(f"■ {dur:.0f}s recording discarded (too short)")
+            shutil.rmtree(m.dir, ignore_errors=True)  # on Windows a file kept open (e.g. by the console) must not block the daemon
             return
-        log(f"■ registrazione chiusa dopo {dur / 60:.1f} min {reason}; in coda per l'elaborazione")
+        log(f"■ recording closed after {dur / 60:.1f} min {reason}; queued for processing")
 
-        def enqueue(live=m.live, d=m.dir):  # aspetta il live worker senza bloccare il rilevamento
+        def enqueue(live=m.live, d=m.dir):  # wait for the live worker without blocking detection
             if live:
                 try:
                     live.wait(timeout=150)
@@ -110,28 +110,28 @@ class Daemon:
             self.jobs.put(d)
         threading.Thread(target=enqueue, daemon=True).start()
 
-    # ---------- elaborazione ----------
+    # ---------- processing ----------
     def _worker(self):
         while True:
             d = self.jobs.get()
             self.processing = d.name
             self.write_state()
             try:
-                # processo separato: diarization e Whisper non bloccano il rilevamento delle call
-                # (le librerie native tengono il GIL e fermerebbero il ciclo principale)
-                out = sys.stdout if IS_WIN and hasattr(sys.stdout, "fileno") else None  # su Windows: nel log
+                # separate process: diarization and ASR do not block call detection
+                # (native libraries hold the GIL and would stall the main loop)
+                out = sys.stdout if IS_WIN and hasattr(sys.stdout, "fileno") else None  # on Windows: into the log
                 r = subprocess.run([sys.executable, "-X", "utf8", "-m", "taccuino.cli", "process", str(d)],
                                    stdin=subprocess.DEVNULL, stdout=out, stderr=out, **NO_WINDOW)
                 if r.returncode:
-                    log(f"[{d.name}] elaborazione fallita (exit {r.returncode})")
+                    log(f"[{d.name}] processing failed (exit {r.returncode})")
             except Exception:  # noqa: BLE001
-                log(f"[{d.name}] errore:\n{traceback.format_exc()}")
+                log(f"[{d.name}] error:\n{traceback.format_exc()}")
             finally:
                 self.processing = None
                 self.write_state()
                 cleanup_audio(MEETINGS_DIR, self.s.keep_audio_days)
 
-    # ---------- stato e controllo ----------
+    # ---------- state and control ----------
     def write_state(self, users=None):
         m = self.meeting
         STATE_PATH.write_text(json.dumps({
@@ -149,29 +149,29 @@ class Daemon:
         verb, _, arg = cmd.partition(" ")
         if verb == "start":
             if self.meeting and not self.meeting.manual:
-                self.meeting.manual = True  # da ora non si ferma più da sola
+                self.meeting.manual = True  # from now on it no longer stops by itself
                 self.meeting.title = arg or self.meeting.title
                 self.meeting.save_meta()
             else:
                 self.start(True, arg)
         elif verb == "stop":
-            self.stop("(manuale)")
-        elif verb == "split":  # call di fila: chiude questa registrazione e ne apre subito un'altra
+            self.stop("(manual)")
+        elif verb == "split":  # back-to-back calls: close this recording and open another one right away
             if self.meeting:
                 manual, apps = self.meeting.manual, self.meeting.apps
-                self.stop("(divisa)")
+                self.stop("(split)")
                 self.start(manual, arg, apps)
             else:
                 self.start(True, arg)
-        elif verb == "quit":  # usato da `taccuino quit` / uninstall-service (su Windows non c'è SIGTERM)
-            log("arresto richiesto")
+        elif verb == "quit":  # used by `taccuino quit` / uninstall-service (Windows has no SIGTERM)
+            log("shutdown requested")
             self.running = False
         elif verb == "reload":
             self.s = load_settings()
-            log("impostazioni ricaricate")
+            log("settings reloaded")
 
     def _maybe_refresh_vocab(self):
-        """A riposo (niente call né elaborazioni) rigenera il vocabolario dal vault ogni vocab_refresh_days."""
+        """When idle (no call, no processing) rebuilds the vocabulary from the vault every vocab_refresh_days."""
         if self.vocab_proc and self.vocab_proc.poll() is None:
             return
         if self.meeting or self.processing or time.time() - self.vocab_check < 3600:
@@ -183,9 +183,9 @@ class Daemon:
                 return
         except Exception:  # noqa: BLE001
             return
-        log("rigenero il vocabolario dal vault Obsidian …")
+        log("rebuilding the vocabulary from the Obsidian vault …")
         out = sys.stdout if IS_WIN and hasattr(sys.stdout, "fileno") else None
-        self.vocab_proc = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "taccuino.cli", "vocabolario"],
+        self.vocab_proc = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "taccuino.cli", "vocabulary"],
                                            stdin=subprocess.DEVNULL, stdout=out, stderr=out, **NO_WINDOW)
 
     def loop(self):
@@ -193,9 +193,9 @@ class Daemon:
         signal.signal(signal.SIGTERM, lambda *_: setattr(self, "running", False))
         if IS_WIN and hasattr(signal, "SIGBREAK"):
             signal.signal(signal.SIGBREAK, lambda *_: setattr(self, "running", False))
-        log(f"taccuino in ascolto (ASR {self.s.asr[0].split('/')[-1]} @ {self.s.asr[1]}, "
+        log(f"taccuino listening (ASR {self.s.asr[0].split('/')[-1]} @ {self.s.asr[1]}, "
             f"auto-detect {'on' if self.s.auto_detect else 'off'}, output {self.s.output_dir})")
-        # riprendi elaborazioni rimaste a metà (es. dopo un riavvio)
+        # resume processing left half-done (e.g. after a reboot)
         for d in sorted(MEETINGS_DIR.glob("*/audio.flac")):
             if not (d.parent / "transcript.json").exists():
                 self.jobs.put(d.parent)
@@ -216,22 +216,22 @@ class Daemon:
                     self.mic_since = None
                     self.free_since = self.free_since or now
                     if self.meeting and not self.meeting.manual and now - self.free_since >= self.s.stop_delay:
-                        self.stop("(microfono libero)")
+                        self.stop("(microphone free)")
                 if self.meeting and self.meeting.rec and not self.meeting.rec.alive():
-                    log(f"cattura audio terminata inaspettatamente {getattr(self.meeting.rec, 'error', '')}".strip())
-                    self.stop("(errore cattura)")
+                    log(f"audio capture ended unexpectedly {getattr(self.meeting.rec, 'error', '')}".strip())
+                    self.stop("(capture error)")
                 self.write_state([f"{u.app} ({u.binary})" for u in users])
                 self._maybe_refresh_vocab()
                 time.sleep(2)
         finally:
-            # le elaborazioni non finite riprendono al prossimo avvio
-            self.stop("(daemon fermato)")
+            # unfinished processing resumes at the next start
+            self.stop("(daemon stopped)")
             STATE_PATH.unlink(missing_ok=True)
 
 
 def run():
     if IS_WIN and (sys.stdout is None or not sys.stdout.isatty()):
-        # con pythonw non c'è console: tutto finisce in daemon.log
+        # with pythonw there is no console: everything goes to daemon.log
         from .config import DATA_DIR
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         f = open(DATA_DIR / "daemon.log", "a", buffering=1, encoding="utf-8")

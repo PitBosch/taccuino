@@ -1,13 +1,16 @@
-"""Trascrizione live della riunione in corso, leggendo il FLAC che ffmpeg sta ancora scrivendo.
+"""Live transcription of the current meeting, reading the FLAC that ffmpeg is still writing.
 
-Il daemon non trascrive nulla durante la call (costo zero). Mentre la console è aperta:
-  1. `step()` ogni ~1 s: trascrive l'audio dopo l'ultimo punto fermo → **bozza** che si aggiorna mentre parli;
-     alla prima pausa (o dopo 20 s) la frase viene **fissata** in `live.jsonl`.
-  2. `Cleaner`: nelle pause Claude Haiku corregge le frasi fissate (parole sbagliate, punteggiatura,
-     allucinazioni tipo "Grazie." sul rumore) → `live.clean.json`. Riassunti e domande usano il testo corretto.
-Niente diarization completa qui: le righe sono "Io" (microfono) e "Call" (audio di sistema); con `live_speakers`
-le righe "Call" diventano "Call A", "Call B", … con un embedding vocale leggero (vedi `speakers.py`) e Haiku, nella
-stessa chiamata di correzione, dà loro un nome quando il testo lo rende chiaro (`live.names.json`).
+The live worker started by the daemon transcribes during the call:
+  1. `step()` every ~0.25-0.6 s: transcribes the audio after the last committed point → a **draft** that updates
+     while you speak (only when someone is watching); at the first pause (or after 12 s) the sentence is
+     **committed** to `live.jsonl`.
+  2. `Cleaner`: every `live_clean_seconds`, in a pause, Claude Haiku corrects the committed lines (wrong words,
+     punctuation, hallucinations such as "Grazie." on noise) using the vocabulary → `live.clean.json`. Recaps and
+     questions use the corrected text.
+No full diarization here: lines are "Me" (microphone) and "Call" (system audio); with `live_speakers`
+"Call" lines become "Call A", "Call B", … via a lightweight voice embedding (see `speakers.py`), and Haiku, in the
+same correction call, names them when the text makes it clear (`live.names.json`).
+Meetings recorded by older versions use "Io" instead of "Me": both are accepted.
 """
 from __future__ import annotations
 
@@ -29,17 +32,24 @@ from .vocab import prompt_text as vocab_prompt
 
 FRAME = 480          # 30 ms
 FS = FRAME / SR
-THRESH = 0.006       # RMS sopra cui un frame è sicuramente "parlato"
-MIN_THRESH = 0.0015  # soglia minima con audio molto basso (si adatta al rumore di fondo)
-MAX_SEG = 25.0       # Whisper lavora su finestre da 30 s
-COMMIT_PAUSE = 0.7   # pausa che chiude una frase
-FORCE_COMMIT = 12.0  # oltre questa durata la frase viene fissata comunque (bozza sempre veloce)
-LABELS = ("Io", "Call")
-# Filtro deterministico delle allucinazioni di Whisper ("Grazie.", "Sì.", "Grazie a tutti." su rumore e respiri).
-# Non si butta una parola in quanto tale: si guarda se il testo è plausibile per il suono che c'era.
+THRESH = 0.006       # RMS above which a frame is surely "speech"
+MIN_THRESH = 0.0015  # minimum threshold for very quiet audio (adapts to the background noise)
+MAX_SEG = 25.0       # Whisper works on 30 s windows
+COMMIT_PAUSE = 0.7   # pause that closes a sentence
+FORCE_COMMIT = 12.0  # beyond this length the sentence is committed anyway (the draft stays fast)
+ME = "Me"            # microphone: you (and whoever is in the room)
+OLD_ME = "Io"        # same label in meetings recorded by older versions
+LABELS = (ME, "Call")
+# Deterministic filter for Whisper hallucinations ("Grazie.", "Sì.", "Thank you." on noise and breathing).
+# A word is never dropped as such: we check whether the text is plausible for the sound that was there.
 _HALLU_SHORT = re.compile(r"^\W*(grazie( mille| a tutti| per l'attenzione| per la visione)?|ok|okay|ciao|sì|si|no|"
+                          r"thank you|thanks|bye|"
                           r"sottotitoli.*|amara\.org.*|buonasera|buongiorno)\W*$", re.I)
-MIN_RATE = 0.4  # parole al secondo di "parlato" rilevato: sotto, è rumore che Whisper ha riempito
+MIN_RATE = 0.4  # words per second of detected "speech": below this it is noise the ASR filled in
+
+
+def is_me(speaker: str) -> bool:
+    return speaker in (ME, OLD_ME)
 
 
 def _norm(t: str) -> str:
@@ -47,10 +57,10 @@ def _norm(t: str) -> str:
 
 
 def _plausible(text: str, speech_secs: float, recent: list[str] = ()) -> str:
-    """Restituisce il testo se è plausibile, altrimenti "".
-    1. densità: 1-2 parole da 3-12 s di suono sono un riempitivo, non parlato (un "grazie" vero dura ~0,5 s);
-    2. frasi tipiche delle allucinazioni ammesse solo se brevi come quando le dici davvero (≤ 2,5 s);
-    3. ripetizione: la stessa frase breve appena fissata (Whisper le ripete in serie)."""
+    """Returns the text if it is plausible, otherwise "".
+    1. density: 1-2 words out of 3-12 s of sound are filler, not speech (a real "grazie" lasts ~0.5 s);
+    2. typical hallucination phrases are accepted only when as short as when you really say them (≤ 2.5 s);
+    3. repetition: the same short sentence just committed (Whisper repeats them in a row)."""
     t = (text or "").strip()
     words = len(re.findall(r"\w+", t))
     if not words:
@@ -65,7 +75,7 @@ def _plausible(text: str, speech_secs: float, recent: list[str] = ()) -> str:
 
 
 def _decode(path: Path, start: float) -> np.ndarray:
-    """Decodifica da `start` secondi in poi, forma (n, 2). Tollera un file ancora in scrittura."""
+    """Decodes from `start` seconds on, shape (n, 2). Tolerates a file still being written."""
     raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "quiet", "-nostdin", "-ss", f"{start:.3f}",
                           "-i", str(path), "-ac", "2", "-ar", str(SR), "-f", "s16le", "pipe:1"],
                          capture_output=True, **NO_WINDOW).stdout
@@ -74,7 +84,7 @@ def _decode(path: Path, start: float) -> np.ndarray:
 
 
 def _speech(x: np.ndarray) -> np.ndarray:
-    """Frame da 30 ms con parlato: soglia adattiva (3× il rumore di fondo), tra MIN_THRESH e THRESH."""
+    """30 ms frames with speech: adaptive threshold (3× the background noise), between MIN_THRESH and THRESH."""
     n = len(x) // FRAME
     if n == 0:
         return np.zeros(0, dtype=bool)
@@ -85,7 +95,7 @@ def _speech(x: np.ndarray) -> np.ndarray:
 
 
 def _segments(mask: np.ndarray) -> list[tuple[float, float]]:
-    """Regioni di parlato (secondi): unisce pause brevi, spezza oltre MAX_SEG."""
+    """Speech regions (seconds): merges short pauses, splits beyond MAX_SEG."""
     regs: list[list[float]] = []
     for i in np.flatnonzero(mask):
         t = i * FS
@@ -119,9 +129,9 @@ class LiveTranscript:
         self.draft_path = self.mdir / "live.draft"
         self.names_path = self.mdir / "live.names.json"
         self.asr = None
-        self.voices = None  # CallSpeakers, creato alla prima riga "Call" (solo nel processo che trascrive)
+        self.voices = None  # CallSpeakers, created at the first "Call" line (only in the transcribing process)
         self.log = lambda m: print(m, flush=True)
-        self.driving = False  # True se questo processo ha il turno di trascrizione (lock)
+        self.driving = False  # True if this process holds the transcription turn (lock)
         self._draft, self._draft_len = "", 0
 
     def _set_draft(self, text: str, n: int):
@@ -129,22 +139,22 @@ class LiveTranscript:
             self.draft_path.write_text(text)
         self._draft, self._draft_len = text, n
 
-    # ---------- chi trascrive ----------
-    # Durante le call trascrive il "live worker" lanciato dal daemon; console e sottotitoli leggono soltanto.
+    # ---------- who transcribes ----------
+    # During calls the "live worker" started by the daemon transcribes; console and captions only read.
     def beat(self):
         (self.mdir / "live.driver").write_text(f"{os.getpid()} {time.time():.1f}")
 
     def driver_alive(self) -> bool:
-        """True se un ALTRO processo sta trascrivendo (heartbeat recente)."""
+        """True if ANOTHER process is transcribing (recent heartbeat)."""
         try:
             pid, ts = (self.mdir / "live.driver").read_text().split()
-            # 30 s: un passo del worker (trascrizione di un blocco, o il caricamento del modello) può durare più
-            # di 5 s senza heartbeat; con soglia bassa console e sottotitoli caricavano un secondo Whisper (~2 GB)
+            # 30 s: one worker step (transcribing a block, or loading the model) can take more than 5 s without
+            # a heartbeat; with a low threshold console and captions loaded a second Whisper (~2 GB)
             return int(pid) != os.getpid() and time.time() - float(ts) < 30
         except (FileNotFoundError, ValueError):
             return False
 
-    # Console e sottotitoli segnalano che stanno guardando: solo allora il worker calcola la bozza.
+    # Console and captions signal that they are watching: only then does the worker compute the draft.
     def watch(self):
         (self.mdir / "live.viewer").write_text(f"{time.time():.1f}")
 
@@ -155,13 +165,13 @@ class LiveTranscript:
             return False
 
     def shared_draft(self) -> str:
-        """Bozza corrente, anche se la sta producendo un altro processo (console o sottotitoli)."""
+        """Current draft, even when another process (console or captions) is producing it."""
         try:
             return self.draft_path.read_text()
         except FileNotFoundError:
             return ""
 
-    # ---------- dati ----------
+    # ---------- data ----------
     def lines(self) -> list[Line]:
         if not self.path.exists():
             return []
@@ -174,7 +184,7 @@ class LiveTranscript:
             return {}
 
     def names(self) -> dict[str, str]:
-        """Nomi dati da Haiku alle voci della call ("Call A" → nome); vuoto per le riunioni vecchie."""
+        """Names Haiku gave to the call voices ("Call A" → name); empty for old meetings."""
         try:
             data = json.loads(self.names_path.read_text(encoding="utf-8"))
             return {str(k): str(v) for k, v in data.items() if v} if isinstance(data, dict) else {}
@@ -182,12 +192,12 @@ class LiveTranscript:
             return {}
 
     def who(self, speaker: str, names: dict[str, str] | None = None) -> str:
-        """Come mostrare uno speaker: il nome se Haiku l'ha capito, altrimenti l'etichetta ("Io", "Call A", …)."""
+        """How to show a speaker: the name if Haiku worked it out, otherwise the label ("Me", "Call A", …)."""
         return (self.names() if names is None else names).get(speaker, speaker)
 
     def clean_lines(self) -> list[Line]:
-        """Righe con la correzione di Haiku dove c'è già (le righe svuotate da Haiku spariscono) e i nomi delle
-        voci della call al posto delle etichette, se noti."""
+        """Lines with Haiku's correction where available (lines Haiku emptied disappear) and the names of the
+        call voices instead of the labels, when known."""
         fixed, names = self.cleaned(), self.names()
         out = []
         for i, l in enumerate(self.lines()):
@@ -204,8 +214,8 @@ class LiveTranscript:
             return 0.0
 
     def refresh_vocab(self) -> str:
-        """Prompt di Whisper aggiornato con la cartella scelta per questa riunione (all'inizio vale tutta la KB);
-        restituisce il testo completo per Haiku."""
+        """Whisper prompt updated with the folder chosen for this meeting (at first the whole KB counts);
+        returns the full text for Haiku."""
         try:
             folder = json.loads((self.mdir / "meta.json").read_text()).get("folder") or None
         except (OSError, ValueError):
@@ -220,10 +230,10 @@ class LiveTranscript:
             self.asr = make_asr(*self.s.asr, language=self.s.language, quiet=True)
             self.refresh_vocab()
 
-    # ---------- trascrizione ----------
+    # ---------- transcription ----------
     def _commit(self, x: np.ndarray, start: float, pause: bool = False) -> list[Line]:
-        """Trascrive x (fissato), lo aggiunge a live.jsonl e sposta il cursore.
-        pause=True: il blocco finisce in una pausa, quindi la bozza (se lo copre) è già il testo giusto."""
+        """Transcribes x (committed), appends it to live.jsonl and moves the cursor.
+        pause=True: the block ends in a pause, so the draft (if it covers it) is already the right text."""
         if len(x) / SR <= MAX_SEG:
             return self._write(self._short(x, start, pause), start + len(x) / SR, x, start)
         per_ch: list[list[Line]] = []
@@ -240,11 +250,11 @@ class LiveTranscript:
                            start + len(x) / SR, x, start)
 
     def _short(self, x: np.ndarray, start: float, pause: bool = False) -> list[Line]:
-        """Blocco dello streaming (≤ 25 s): di norma UNA sola chiamata a Whisper, riusando la bozza se la copre.
-        L'etichetta Io/Call viene dal canale con più parlato; solo se parlano entrambi si trascrivono separati."""
+        """Streaming block (≤ 25 s): normally ONE ASR call, reusing the draft if it covers it.
+        The Me/Call label comes from the channel with more speech; only when both speak are they transcribed apart."""
         masks = [_speech(x[:, c]) for c in range(2)]
         secs = [m.sum() * FS for m in masks]
-        same = float(np.corrcoef(x[:, 0], x[:, 1])[0, 1]) > 0.5 if min(secs) > 0 else False  # eco / mono
+        same = float(np.corrcoef(x[:, 0], x[:, 1])[0, 1]) > 0.5 if min(secs) > 0 else False  # echo / mono
         if min(secs) >= 1.5 and not same:
             rows = []
             for c in range(2):
@@ -252,7 +262,7 @@ class LiveTranscript:
                 if (text := _plausible(self.asr.transcribe(x[:, c]), secs[c], self._recent(start))):
                     rows.append(Line(round(start + idx[0] * FS, 1), round(start + (idx[-1] + 1) * FS, 1),
                                      LABELS[c], text))
-            mic = [r for r in rows if r.speaker == "Io"]
+            mic = [r for r in rows if is_me(r.speaker)]
             call = [r for r in rows if r.speaker == "Call"]
             return sorted(_dedupe_echo(mic, call) + call, key=lambda l: l.start)
         c = int(secs[1] > secs[0])
@@ -260,7 +270,7 @@ class LiveTranscript:
         if len(idx) * FS < 0.3:
             return []
         if pause and self._draft and self._draft_len >= len(x) - int(0.2 * SR):
-            text = self._draft  # la bozza era già su questo audio: niente seconda chiamata
+            text = self._draft  # the draft was already on this audio: no second call
         else:
             text = self.asr.transcribe(x[:, 0] * 0.5 + x[:, 1] * 0.5)
         text = _plausible(text, max(secs), self._recent(start))
@@ -268,11 +278,11 @@ class LiveTranscript:
             if text else []
 
     def _recent(self, now: float, window: float = 45.0) -> list[str]:
-        """Testi delle ultime righe fissate (per riconoscere le ripetizioni di Whisper)."""
+        """Texts of the last committed lines (to recognise Whisper's repetitions)."""
         return [l.text for l in self.lines()[-4:] if now - l.end < window]
 
     def _label_calls(self, new: list[Line], x: np.ndarray, start: float) -> list[Line]:
-        """Righe "Call" → "Call A", "Call B", … dall'embedding della voce (solo il canale di sistema della riga)."""
+        """"Call" lines → "Call A", "Call B", … from the voice embedding (only the line's system channel)."""
         if not self.s.live_speakers or not any(l.speaker == "Call" for l in new):
             return new
         if self.voices is None:
@@ -284,8 +294,8 @@ class LiveTranscript:
                 ch = x[int(max(0.0, l.start - start) * SR): int(max(0.0, l.end - start) * SR), 1]
                 try:
                     l = Line(l.start, l.end, self.voices.label(ch, _speech(ch), FRAME, SR), l.text)
-                except Exception as e:  # noqa: BLE001  # mai perdere una riga per colpa delle voci
-                    self.log(f"voci della call: {e}")
+                except Exception as e:  # noqa: BLE001  # never lose a line because of the voices
+                    self.log(f"call voices: {e}")
             out.append(l)
         return out
 
@@ -307,7 +317,7 @@ class LiveTranscript:
         return f
 
     def update(self, final: bool = False, log=lambda _: None) -> int:
-        """Recupera in blocco tutto l'audio non ancora trascritto (apertura tardiva, riassunti da script)."""
+        """Catches up in one go on all audio not yet transcribed (late opening, recaps from scripts)."""
         audio = self.mdir / "audio.flac"
         if not audio.exists() or (not final and self.driver_alive()) or not (lock := self._locked()):
             return 0
@@ -315,24 +325,24 @@ class LiveTranscript:
             start = self.cursor
             x = _decode(audio, start)
             if not final:
-                x = x[: max(0, len(x) - SR)]  # l'ultimo secondo può essere un frame FLAC incompleto
+                x = x[: max(0, len(x) - SR)]  # the last second can be an incomplete FLAC frame
             if len(x) < 2 * SR:
                 return 0
             both = _speech(x[:, 0]) | _speech(x[:, 1])
             cut = len(both)
-            if not final:  # taglia in una pausa negli ultimi 10 s
+            if not final:  # cut in a pause within the last 10 s
                 tail = both[-int(10 / FS):]
                 quiet = np.flatnonzero(~tail)
                 if len(quiet):
                     cut = len(both) - len(tail) + int(quiet[-1])
             if self.asr is None:
-                log("carico il modello di trascrizione …")
+                log("loading the transcription model …")
                 self.load()
             return len(self._commit(x[: cut * FRAME], start))
 
     def step(self, want_draft: bool = True) -> tuple[list[Line], str, float]:
-        """Un passo dello streaming: (righe appena fissate, bozza corrente, secondi di silenzio finale).
-        want_draft=False: niente bozza (nessuno la guarda), solo frasi fissate alle pause → molto più leggero."""
+        """One streaming step: (lines just committed, current draft, seconds of trailing silence).
+        want_draft=False: no draft (nobody is watching), only sentences committed at pauses → much lighter."""
         audio = self.mdir / "audio.flac"
         lock = self._locked() if audio.exists() and not self.driver_alive() else None
         self.driving = bool(lock)
@@ -349,7 +359,7 @@ class LiveTranscript:
             if len(idx) and self.asr is None:
                 self.load()
             if not len(idx):
-                if len(x) > 5 * SR:  # solo silenzio: avanza senza trascrivere
+                if len(x) > 5 * SR:  # silence only: move on without transcribing
                     self.cursor_path.write_text(f"{start + len(x) / SR - 1:.3f}")
                 self._set_draft("", 0)
                 return [], "", len(x) / SR
@@ -359,55 +369,56 @@ class LiveTranscript:
             if trailing >= COMMIT_PAUSE:
                 cut, pause = (idx[-1] + int(0.3 / FS)) * FRAME, True
             elif pending > FORCE_COMMIT:
-                lo = int(FORCE_COMMIT * 0.6 / FS)  # taglia nel punto più "quieto" verso la fine
+                lo = int(FORCE_COMMIT * 0.6 / FS)  # cut at the "quietest" point towards the end
                 win = both[lo: int(FORCE_COMMIT / FS)]
                 quiet = np.flatnonzero(~win)
                 cut = (lo + int(quiet[-1]) if len(quiet) else int(FORCE_COMMIT / FS)) * FRAME
             if cut:
                 return self._commit(x[:cut], start, pause), "", trailing
             new_speech = both[int(self._draft_len / FRAME):].any() if self._draft_len < len(x) else False
-            if want_draft and new_speech and len(x) - self._draft_len >= int(0.8 * SR):  # solo se c'è parlato nuovo
+            if want_draft and new_speech and len(x) - self._draft_len >= int(0.8 * SR):  # only if there is new speech
                 mix = x[:, 0] * 0.5 + x[:, 1] * 0.5
                 secs = max(_speech(x[:, 0]).sum(), _speech(x[:, 1]).sum()) * FS
                 self._set_draft(_plausible(self.asr.transcribe(mix), secs), len(x))
             return [], self._draft, trailing
 
 
-CLEAN_PROMPT = """Correggi il transcript automatico (Whisper) di una riunione in corso, in italiano salvo diversa lingua.
-Per ogni riga NUOVA: correggi parole trascritte male (usa il contesto e il vocabolario), punteggiatura,
-maiuscole e ripetizioni accidentali. NON riassumere, NON aggiungere contenuti, NON fondere o spezzare righe.
-Se una riga è chiaramente un'allucinazione su rumore/silenzio (es. "Grazie." isolato, "Sottotitoli a cura di…")
-o è un pezzo senza senso, restituiscila vuota.
-Vocabolario (nomi e termini ricorrenti; "trascritto anche come" elenca gli errori tipici di Whisper): {vocab}
+CLEAN_PROMPT = """Correct the automatic transcript (speech recognition) of a meeting in progress.
+Keep every line in the language it was spoken in (usually Italian); never translate.
+For each NEW line: fix misrecognised words (use the context and the vocabulary), punctuation,
+capitalisation and accidental repetitions. Do NOT summarise, do NOT add content, do NOT merge or split lines.
+If a line is clearly a hallucination on noise/silence (e.g. an isolated "Grazie.", "Sottotitoli a cura di…")
+or a meaningless fragment, return it empty.
+Vocabulary (recurring names and terms; "also transcribed as" lists typical recognition errors): {vocab}
 
-Rispondi SOLO con le righe nuove corrette, una per riga, nel formato `N|testo` (stesso N dell'input).
-{names_rule}Non usare strumenti.
+Reply ONLY with the corrected new lines, one per line, in the format `N|text` (same N as the input).
+{names_rule}Do not use tools.
 
-CONTESTO GIÀ CORRETTO (non modificarlo):
+CONTEXT ALREADY CORRECTED (do not change it):
 {ctx}
 
-RIGHE NUOVE:
+NEW LINES:
 {new}
 """
 
-# Aggiunta al prompt solo se tra le righe ci sono voci della call ("Call A", "Call B", …): niente chiamate in più.
-NAMES_RULE = """"Io" è l'utente; "Call A", "Call B", … sono voci diverse dei partecipanti remoti (riconosciute
-dal suono, possono sbagliare). Se il testo rende CHIARO il nome di una di queste voci (si presenta, oppure qualcuno
-la chiama per nome e lei risponde), aggiungi in fondo una riga `NOME|Call X|Nome`. Solo con un'evidenza esplicita nel
-testo: mai indovinare; nel dubbio non scrivere nulla. Nomi già noti: {known}.
+# Added to the prompt only when the lines contain call voices ("Call A", "Call B", …): no extra calls.
+NAMES_RULE = """"Me" (or "Io") is the user; "Call A", "Call B", … are different voices of the remote participants
+(recognised from the sound, they can be wrong). If the text makes the name of one of these voices CLEAR (they
+introduce themselves, or someone calls them by name and they answer), add at the end a line `NAME|Call X|Name`.
+Only with explicit evidence in the text: never guess; when in doubt write nothing. Names already known: {known}.
 """
 
 
 class Cleaner:
-    """Correzione con Haiku delle righe fissate ma non ancora corrette, a blocchi (non a ogni frase)."""
+    """Haiku corrects committed but not yet corrected lines, in blocks (not at every sentence)."""
 
-    _last: dict[str, float] = {}  # ultima correzione per riunione (per processo)
+    _last: dict[str, float] = {}  # last correction per meeting (per process)
 
     def __init__(self, lt: LiveTranscript):
         self.lt = lt
 
     def due(self, last_speech: float) -> bool:
-        """Correggere adesso? Ogni `live_clean_seconds` (default 15 min), in una pausa. 0 = solo a fine call."""
+        """Correct now? Every `live_clean_seconds` (default 15 min), in a pause. 0 = only at the end of the call."""
         every = self.lt.s.live_clean_seconds
         if every <= 0:
             return False
@@ -427,7 +438,7 @@ class Cleaner:
         return [i for i in range(len(self.lt.lines())) if i not in done]
 
     def run(self) -> list[int]:
-        """Corregge TUTTE le righe in attesa, a blocchi da 60; restituisce gli indici corretti."""
+        """Corrects ALL pending lines, in blocks of 60; returns the corrected indices."""
         self.mark()
         done: list[int] = []
         while (chunk := self._run_chunk()):
@@ -435,7 +446,7 @@ class Cleaner:
         return done
 
     def _run_chunk(self) -> list[int]:
-        """Corregge fino a 60 righe in attesa. Se Claude fallisce, tiene il grezzo."""
+        """Corrects up to 60 pending lines. If Claude fails, the raw text is kept."""
         from .summarize import run_claude
         lines = self.lt.lines()
         todo = self.pending()[:60]
@@ -443,12 +454,12 @@ class Cleaner:
             return []
         done = self.lt.cleaned()
         ctx_idx = [i for i in range(todo[0]) if i in done][-8:]
-        ctx = "\n".join(f"{lines[i].speaker}: {done[i]}" for i in ctx_idx if done[i]) or "(inizio)"
+        ctx = "\n".join(f"{lines[i].speaker}: {done[i]}" for i in ctx_idx if done[i]) or "(start)"
         new = "\n".join(f"{i}|{lines[i].speaker}: {lines[i].text}" for i in todo)
         fixed = {i: lines[i].text for i in todo}
         voices = {l.speaker for l in lines if is_call(l.speaker) and l.speaker != "Call"}
         names = self.lt.names()
-        rule = NAMES_RULE.format(known=", ".join(f"{k} = {v}" for k, v in sorted(names.items())) or "nessuno") \
+        rule = NAMES_RULE.format(known=", ".join(f"{k} = {v}" for k, v in sorted(names.items())) or "none") \
             if voices else ""
         try:
             out = run_claude(self.lt.s, CLEAN_PROMPT.format(vocab=self.lt.refresh_vocab() or "-", ctx=ctx, new=new,
@@ -456,7 +467,7 @@ class Cleaner:
             for row in out.splitlines():
                 m = re.match(r"^\s*(\d+)\s*\|\s*(.*)$", row)
                 if m and int(m.group(1)) in fixed:
-                    t = re.sub(r"^(Io|Call(?: [A-Z])?)\s*:\s*", "", m.group(2)).strip()
+                    t = re.sub(r"^(Me|Io|Call(?: [A-Z])?)\s*:\s*", "", m.group(2)).strip()
                     fixed[int(m.group(1))] = t
             found = parse_names(out, voices)
             if found and {**names, **found} != names:
@@ -470,15 +481,16 @@ class Cleaner:
         return todo
 
 
-_NO_NAME = re.compile(r"^(\?+|-+|n/?a|nessuno|sconosciut[oa]|ignoto|non (so|noto|chiaro).*|call( [a-z])?|io)$", re.I)
+_NO_NAME = re.compile(r"^(\?+|-+|n/?a|none|nobody|unknown|not (known|clear).*|nessuno|sconosciut[oa]|ignoto|"
+                      r"non (so|noto|chiaro).*|call( [a-z])?|io|me)$", re.I)
 
 
 def parse_names(out: str, voices: set[str]) -> dict[str, str]:
-    """Righe `NOME|Call X|Nome` della risposta di Haiku → {"Call X": "Nome"}, solo per voci esistenti e nomi
-    plausibili (niente "?", "sconosciuto", frasi)."""
+    """`NAME|Call X|Name` lines of Haiku's reply → {"Call X": "Name"}, only for existing voices and plausible
+    names (no "?", "unknown", sentences). The Italian `NOME|…` of older prompts is accepted too."""
     found: dict[str, str] = {}
     for row in out.splitlines():
-        m = re.match(r"^\W*NOME\W*\|\s*(Call [A-Z])\s*\|\s*(.+?)\s*$", row, re.I)
+        m = re.match(r"^\W*(?:NAME|NOME)\W*\|\s*(Call [A-Z])\s*\|\s*(.+?)\s*$", row, re.I)
         if not m:
             continue
         label = "Call " + m.group(1)[-1].upper()

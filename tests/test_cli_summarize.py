@@ -1,4 +1,4 @@
-"""Stato del daemon letto con tolleranza; cartelle dell'archivio proposte a Haiku."""
+"""Daemon state read tolerantly; archive folders proposed to Haiku."""
 import json
 import tempfile
 import time
@@ -11,22 +11,22 @@ from taccuino.summarize import existing_folders
 
 
 class State(unittest.TestCase):
-    def test_file_incompleto_poi_completo(self):
+    def test_incomplete_then_complete_file(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state.json"
-            p.write_text('{"pid": 1, "upd')  # il daemon sta riscrivendo
+            p.write_text('{"pid": 1, "upd')  # the daemon is rewriting it
             good = json.dumps({"pid": 1, "updated": time.time()})
             calls = []
 
             def sleep(t):
                 calls.append(t)
-                p.write_text(good)  # alla prima attesa il file è completo
+                p.write_text(good)  # at the first wait the file is complete
 
             with mock.patch.object(cli, "STATE_PATH", p), mock.patch.object(cli.time, "sleep", sleep):
                 self.assertEqual(cli._state()["pid"], 1)
             self.assertEqual(len(calls), 1)
 
-    def test_assente_o_vecchio(self):
+    def test_missing_or_stale(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "state.json"
             with mock.patch.object(cli, "STATE_PATH", p):
@@ -36,12 +36,12 @@ class State(unittest.TestCase):
 
 
 class Folders(unittest.TestCase):
-    def test_nascoste_ed_escluse_con_sottoalbero(self):
+    def test_hidden_and_excluded_with_subtree(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            for sub in ("Clienti/Alfa", ".obsidian/x", "TaskNotes/y", "Personale"):
+            for sub in ("Clients/Alpha", ".obsidian/x", "TaskNotes/y", "Personal"):
                 (root / sub).mkdir(parents=True)
-            self.assertEqual(existing_folders(root, ["tasknotes"]), ["Clienti", "Personale", "Clienti/Alfa"])
+            self.assertEqual(existing_folders(root, ["tasknotes"]), ["Clients", "Personal", "Clients/Alpha"])
 
 
 if __name__ == "__main__":

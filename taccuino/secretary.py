@@ -1,10 +1,10 @@
-"""Il "segretario": Haiku interpreta gli appunti che scrivi (`n testo`) e, se serve, prepara task Jira.
+"""The "secretary": Haiku interprets the notes you type (`n text`) and, when useful, prepares Jira tasks.
 
-- l'appunto viene riscritto chiaro e completo usando il contesto della call (nomi, di cosa si parlava)
-  e finisce nella nota della riunione;
-- se chiedi esplicitamente un task ("crea task…", "ticket…", "jira: …") lo crea subito sul tuo Jira;
-- se nell'appunto c'è un'azione che varrebbe la pena tracciare ma non l'hai chiesto, lo PROPONE soltanto:
-  `jira` mostra le proposte, `jira ok N` le crea, `jira no N` le scarta.
+- the note is rewritten clear and complete using the call's context (names, what was being discussed)
+  and goes into the meeting note;
+- if you explicitly ask for a task ("create task…", "ticket…", "jira: …") it is created right away on your Jira;
+- if the note contains an action worth tracking but you did not ask for it, it is only PROPOSED:
+  `jira` shows the proposals, `jira ok N` creates them, `jira no N` drops them.
 """
 from __future__ import annotations
 
@@ -17,35 +17,42 @@ from pathlib import Path
 from .config import Settings
 from .pipeline import fmt_ts
 
-EXPLICIT = re.compile(r"\b(task|ticket|jira|issue|crea(re)? (un )?(task|ticket)|apri(re)? (un )?(task|ticket))\b", re.I)
+EXPLICIT = re.compile(r"\b(task|ticket|jira|issue|create (a )?(task|ticket)|open (a )?(task|ticket)|"
+                      r"crea(re)? (un )?(task|ticket)|apri(re)? (un )?(task|ticket))\b", re.I)
 
-PROMPT = """Sei il segretario dell'utente durante una riunione. L'utente ha appena scritto un appunto veloce
-(abbreviato, senza contesto). Interpretalo usando il transcript recente della call.
+PROMPT = """You are the user's secretary during a meeting. The user has just typed a quick note
+(abbreviated, without context). Interpret it using the call's recent transcript.
 
-Oggi è {today}. {when}
-Vocabolario (grafia corretta di nomi e termini ricorrenti): {vocab}
-Appunto dell'utente: «{note}»
+Today is {today}. {when}
+Vocabulary (correct spelling of recurring names and terms): {vocab}
+The user's note: «{note}»
 
-Transcript recente (automatico, può avere errori):
+Recent transcript (automatic, can contain errors):
 {ctx}
 
-Rispondi SOLO con un oggetto JSON, senza testo prima o dopo:
-{{"appunto": "<l'appunto riscritto chiaro e completo, 1-2 frasi, fedele a ciò che intende l'utente; niente invenzioni>",
-  "esplicito": <true se l'utente chiede ESPLICITAMENTE di creare un task/ticket Jira, altrimenti false>,
-  "jira": [{{"titolo": "<titolo del task, imperativo, max 12 parole>",
-             "descrizione": "<cosa fare e perché, con il contesto utile della riunione>",
-             "scadenza": "<YYYY-MM-DD se detta o deducibile (es. 'venerdì'), altrimenti null>"}}],
-  "risposta": "<conferma brevissima per l'utente, max 15 parole>"}}
-"jira" contiene task solo se l'appunto descrive un'azione concreta da fare; altrimenti []."""
+Reply ONLY with a JSON object, with no text before or after. Write "note", "title", "description" and "reply"
+in the language of the user's note:
+{{"note": "<the note rewritten clear and complete, 1-2 sentences, faithful to what the user means; no inventions>",
+  "explicit": <true if the user EXPLICITLY asks to create a Jira task/ticket, otherwise false>,
+  "jira": [{{"title": "<task title, imperative, max 12 words>",
+             "description": "<what to do and why, with the useful context of the meeting>",
+             "due": "<YYYY-MM-DD if said or inferable (e.g. 'Friday'), otherwise null>"}}],
+  "reply": "<very short confirmation for the user, max 15 words>"}}
+"jira" holds tasks only if the note describes a concrete action to do; otherwise []."""
+
+PROPOSED, CREATED, DROPPED = "proposed", "created", "dropped"
+# proposals saved by older versions used Italian keys and states
+_OLD_KEYS = {"titolo": "title", "descrizione": "description", "scadenza": "due", "stato": "state", "creato": "created"}
+_OLD_STATES = {"proposta": PROPOSED, "creata": CREATED, "scartata": DROPPED}
 
 
 def _ctx_lines(mdir: Path | None, s: Settings, minutes: float = 5) -> str:
     if not mdir:
-        return "(nessuna riunione in corso)"
+        return "(no meeting in progress)"
     from .live import LiveTranscript
     lines = LiveTranscript(mdir, s).clean_lines()
     if not lines:
-        return "(ancora niente)"
+        return "(nothing yet)"
     end = lines[-1].end
     return "\n".join(f"[{fmt_ts(l.start)}] {l.speaker}: {l.text}" for l in lines if l.end >= end - minutes * 60)
 
@@ -53,7 +60,7 @@ def _ctx_lines(mdir: Path | None, s: Settings, minutes: float = 5) -> str:
 def _parse(out: str) -> dict:
     m = re.search(r"\{.*\}", out, re.S)
     if not m:
-        raise ValueError("risposta non in JSON")
+        raise ValueError("reply is not JSON")
     return json.loads(m.group(0))
 
 
@@ -61,9 +68,15 @@ def proposals_path(mdir: Path) -> Path:
     return mdir / "jira_proposals.json"
 
 
+def _normalise(p: dict) -> dict:
+    p = {_OLD_KEYS.get(k, k): v for k, v in p.items()}
+    p["state"] = _OLD_STATES.get(p.get("state"), p.get("state") or PROPOSED)
+    return p
+
+
 def load_proposals(mdir: Path | None) -> list[dict]:
     try:
-        return json.loads(proposals_path(mdir).read_text()) if mdir else []
+        return [_normalise(p) for p in json.loads(proposals_path(mdir).read_text())] if mdir else []
     except (FileNotFoundError, ValueError):
         return []
 
@@ -73,10 +86,10 @@ def save_proposals(mdir: Path, items: list[dict]):
 
 
 def handle_note(s: Settings, note: str, mdir: Path | None, elapsed: float | None) -> list[str]:
-    """Interpreta l'appunto; restituisce le righe da mostrare all'utente."""
+    """Interprets the note; returns the lines to show to the user."""
     from . import jira
     from .summarize import run_claude
-    when = f"Siamo al minuto {fmt_ts(elapsed)} della riunione." if elapsed is not None else ""
+    when = f"We are at minute {fmt_ts(elapsed)} of the meeting." if elapsed is not None else ""
     msgs: list[str] = []
     try:
         from .vocab import prompt_text
@@ -84,70 +97,70 @@ def handle_note(s: Settings, note: str, mdir: Path | None, elapsed: float | None
                                                  vocab=prompt_text(s) or "-",
                                                  note=note, ctx=_ctx_lines(mdir, s)), timeout=90))
     except Exception as e:  # noqa: BLE001
-        return [f"appunto salvato così com'è (Haiku non disponibile: {e})"]
-    text = (res.get("appunto") or note).strip()
+        return [f"note saved as it is (Haiku not available: {e})"]
+    text = (res.get("note") or note).strip()
     if mdir:
         ts = f"[{fmt_ts(elapsed)}] " if elapsed is not None else ""
         with open(mdir / "secretary.md", "a") as f:
             f.write(f"- {ts}{text}\n")
-    msgs.append(f"annotato: {text}")
-    tasks = [t for t in res.get("jira") or [] if t.get("titolo")]
-    explicit = bool(res.get("esplicito")) and bool(EXPLICIT.search(note))  # doppio controllo: Haiku + parole chiave
+    msgs.append(f"noted: {text}")
+    tasks = [t for t in res.get("jira") or [] if t.get("title")]
+    explicit = bool(res.get("explicit")) and bool(EXPLICIT.search(note))  # double check: Haiku + keywords
     for t in tasks:
-        due = t.get("scadenza") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(t.get("scadenza") or "")) else None
+        due = t.get("due") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(t.get("due") or "")) else None
         if explicit:
             if not jira.configured(s):
-                msgs.append("Jira non collegato: aggiungi il connettore Atlassian a Claude Code "
-                                "(claude.ai → Impostazioni → Connettori). Tengo il task tra le proposte.")
+                msgs.append("Jira not connected: add the Atlassian connector to Claude Code "
+                            "(claude.ai → Settings → Connectors). Keeping the task among the proposals.")
                 explicit = False
             else:
                 try:
-                    key, url = jira.create_issue(s, t["titolo"], t.get("descrizione", ""), due)
-                    msgs.append(f"creato {key}: {t['titolo']}{' (scadenza ' + due + ')' if due else ''} — {url}")
+                    key, url = jira.create_issue(s, t["title"], t.get("description", ""), due)
+                    msgs.append(f"created {key}: {t['title']}{' (due ' + due + ')' if due else ''} — {url}")
                     continue
                 except jira.JiraError as e:
-                    msgs.append(f"Jira: {e}. Tengo il task tra le proposte.")
+                    msgs.append(f"Jira: {e}. Keeping the task among the proposals.")
         if mdir:
             props = load_proposals(mdir)
-            props.append({"titolo": t["titolo"], "descrizione": t.get("descrizione", ""), "scadenza": due,
-                          "stato": "proposta", "creato": time.time()})
+            props.append({"title": t["title"], "description": t.get("description", ""), "due": due,
+                          "state": PROPOSED, "created": time.time()})
             save_proposals(mdir, props)
-            n = len([p for p in props if p["stato"] == "proposta"])
-            msgs.append(f"proposta Jira {len(props)}: {t['titolo']} — `jira ok {len(props)}` per crearla"
-                        + (f" ({n} in attesa)" if n > 1 else ""))
+            n = len([p for p in props if p["state"] == PROPOSED])
+            msgs.append(f"Jira proposal {len(props)}: {t['title']} — `jira ok {len(props)}` to create it"
+                        + (f" ({n} waiting)" if n > 1 else ""))
     return msgs
 
 
 def jira_command(s: Settings, mdir: Path | None, arg: str) -> list[str]:
-    """`jira` = elenco proposte · `jira ok N|tutte` = crea · `jira no N` = scarta."""
+    """`jira` = list proposals · `jira ok N|all` = create · `jira no N` = drop."""
     from . import jira
     props = load_proposals(mdir)
     verb, _, rest = arg.strip().partition(" ")
     if not verb:
-        rows = [f"{i}. [{p['stato']}] {p['titolo']}" + (f" (scadenza {p['scadenza']})" if p.get("scadenza") else "")
+        rows = [f"{i}. [{p['state']}] {p['title']}" + (f" (due {p['due']})" if p.get("due") else "")
                 + (f" → {p['key']}" if p.get("key") else "") for i, p in enumerate(props, 1)]
-        return rows or ["nessuna proposta Jira in questa riunione"]
-    idx = [i for i, p in enumerate(props) if p["stato"] == "proposta"] if rest.strip() in ("tutte", "all", "") \
+        return rows or ["no Jira proposals in this meeting"]
+    idx = [i for i, p in enumerate(props) if p["state"] == PROPOSED] if rest.strip() in ("all", "tutte", "") \
         else [int(x) - 1 for x in re.findall(r"\d+", rest)]
     msgs = []
     for i in idx:
         if not 0 <= i < len(props):
-            msgs.append(f"proposta {i + 1} inesistente")
+            msgs.append(f"proposal {i + 1} does not exist")
             continue
         p = props[i]
-        if verb in ("ok", "si", "sì", "crea"):
-            if p["stato"] != "proposta":
-                msgs.append(f"{i + 1}: già {p['stato']}")
+        if verb in ("ok", "yes", "create", "si", "sì", "crea"):
+            if p["state"] != PROPOSED:
+                msgs.append(f"{i + 1}: already {p['state']}")
                 continue
             try:
-                key, url = jira.create_issue(s, p["titolo"], p.get("descrizione", ""), p.get("scadenza"))
-                p.update(stato="creata", key=key, url=url)
-                msgs.append(f"creato {key}: {p['titolo']} — {url}")
+                key, url = jira.create_issue(s, p["title"], p.get("description", ""), p.get("due"))
+                p.update(state=CREATED, key=key, url=url)
+                msgs.append(f"created {key}: {p['title']} — {url}")
             except jira.JiraError as e:
                 msgs.append(f"{i + 1}: {e}")
-        elif verb in ("no", "scarta"):
-            p["stato"] = "scartata"
-            msgs.append(f"{i + 1}: scartata")
+        elif verb in ("no", "drop", "scarta"):
+            p["state"] = DROPPED
+            msgs.append(f"{i + 1}: dropped")
     if mdir:
         save_proposals(mdir, props)
-    return msgs or ["uso: jira · jira ok N · jira ok tutte · jira no N"]
+    return msgs or ["usage: jira · jira ok N · jira ok all · jira no N"]

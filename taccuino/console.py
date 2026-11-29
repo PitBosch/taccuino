@@ -1,14 +1,14 @@
-"""Console interattiva: `taccuino` senza argomenti.
+"""Interactive console: `taccuino` without arguments.
 
-  r [min]        riassumi gli ultimi N minuti (default 5)
-  t [min]        mostra la trascrizione degli ultimi N minuti (default 5)
-  n testo        appunto: Haiku (il segretario) lo interpreta, lo mette nella nota e prepara task Jira
-                 ("n crea task: …" lo crea subito sul tuo Jira; altrimenti lo propone)
-  jira           proposte Jira · jira ok N | jira ok tutte · jira no N
-  start [titolo] avvia una registrazione manuale · stop  la ferma
-  live           mostra/nasconde le righe trascritte mentre arrivano
-  s              stato · h  aiuto · q  esci
-  qualsiasi altra frase → domanda a Claude sulla riunione (in corso o l'ultima)
+  r [min]        recap the last N minutes (default 5)
+  t [min]        show the transcript of the last N minutes (default 5)
+  n text         note: Haiku (the secretary) interprets it, puts it in the meeting note and prepares Jira tasks
+                 ("n create task: …" creates it right away on your Jira; otherwise it is proposed)
+  jira           Jira proposals · jira ok N | jira ok all · jira no N
+  start [title]  start a manual recording · stop  stop it
+  live           show/hide the transcribed lines as they arrive
+  s              status · h  help · q  quit
+  any other sentence → question to Claude about the meeting (in progress or the last one)
 """
 from __future__ import annotations
 
@@ -39,13 +39,20 @@ DIM, BOLD, RED, CYAN, YEL = (lambda s: _c("2", s)), (lambda s: _c("1", s)), (lam
 
 
 def _fmt(l: Line) -> str:
-    who = CYAN(l.speaker) if l.speaker != "Io" else YEL(l.speaker)
+    from .live import is_me
+    who = YEL(l.speaker) if is_me(l.speaker) else CYAN(l.speaker)
     return f"{DIM(fmt_ts(l.start))} {who}: {l.text}"
 
 
-# comandi accettati anche con lo slash (/riassumi, /nota …)
-SLASH_ALIASES = {"riassumi", "r", "riassunto", "trascrizione", "t", "transcript", "nota", "n", "start", "stop",
-                 "split", "live", "stato", "s", "status", "help", "aiuto", "h", "esci", "q", "exit", "quit", "jira"}
+# commands also accepted with a slash (/recap, /note …); the Italian names of older versions still work
+RECAP_CMDS = ("r", "recap", "summary", "riassumi", "riassunto")
+TRANSCRIPT_CMDS = ("t", "transcript", "trascrizione")
+NOTE_CMDS = ("n", "note", "nota")
+STATUS_CMDS = ("s", "status", "stato")
+HELP_CMDS = ("h", "help", "?", "aiuto")
+QUIT_CMDS = ("q", "quit", "exit", "esci")
+SLASH_ALIASES = {*RECAP_CMDS, *TRANSCRIPT_CMDS, *NOTE_CMDS, *STATUS_CMDS, *HELP_CMDS, *QUIT_CMDS,
+                 "start", "stop", "split", "live", "jira"}
 
 
 class Console:
@@ -58,7 +65,7 @@ class Console:
         self.show_live = True
         self.stop_ev = threading.Event()
 
-    # ---------- quale riunione ----------
+    # ---------- which meeting ----------
     def meeting(self) -> tuple[Path | None, dict | None]:
         st = self._state()
         if st and st["recording"]:
@@ -68,13 +75,13 @@ class Console:
 
     def _lt(self, mdir: Path) -> LiveTranscript:
         if not self.live or self.live.mdir != mdir:
-            asr = self.live.asr if self.live else None  # il modello resta caricato tra una riunione e l'altra
+            asr = self.live.asr if self.live else None  # the model stays loaded from one meeting to the next
             self.live = LiveTranscript(mdir, self.s)
             self.live.asr = asr
         return self.live
 
     def lines(self, final_ok=True) -> tuple[list[Line], Path | None, bool]:
-        """Righe della riunione corrente (aggiornate) o dell'ultima riunione."""
+        """Lines of the current meeting (updated) or of the last meeting."""
         mdir, st = self.meeting()
         if not mdir:
             return [], None, False
@@ -84,12 +91,12 @@ class Console:
         lt = self._lt(mdir)
         with self.lock:
             if lt.asr is None:
-                self.info("carico il modello di trascrizione …")
+                self.info("loading the transcription model …")
             lt.update(final=not recording)
         return lt.clean_lines(), mdir, recording
 
     # ---------- output ----------
-    # Layout mentre aspetti un comando:   [righe corrette …] / [bozza grigia che si aggiorna] / [prompt]
+    # Layout while waiting for a command:   [corrected lines …] / [grey draft that updates] / [prompt]
     waiting = False
     draft = ""
     _drawn = False
@@ -120,10 +127,10 @@ class Console:
             sys.stdout.flush()
 
     def say(self, msg: str):
-        """Stampa sopra il prompt senza rovinare quello che l'utente sta scrivendo."""
+        """Prints above the prompt without disturbing what the user is typing."""
         self._draw([msg])
 
-    # Hook di output: la console semplice stampa, la TUI (tui.py) li ridefinisce.
+    # Output hooks: the simple console prints, the TUI (tui.py) redefines them.
     def out(self, text: str):
         print(text, flush=True)
 
@@ -139,7 +146,7 @@ class Console:
         print(text + "\n" + DIM(f"({secs:.0f}s)"), flush=True)
 
     @contextlib.contextmanager
-    def thinking(self, label: str = "Claude sta pensando"):
+    def thinking(self, label: str = "Claude is thinking"):
         print(DIM(f"… {label}"), flush=True)
         try:
             yield
@@ -147,13 +154,13 @@ class Console:
             print("\033[1A\033[K" if TTY else "", end="", flush=True)
 
     def cancelled(self) -> bool:
-        """La TUI lo ridefinisce (Esc annulla la risposta in arrivo)."""
+        """Redefined by the TUI (Esc cancels the incoming answer)."""
         return False
 
     def prompt(self) -> str:
         st = self._state()
         if not st:
-            head = RED("✕ daemon spento")
+            head = RED("✕ daemon off")
         elif st["recording"]:
             el = int(time.time() - st["since"])
             head = RED("●") + f" {el // 60:02d}:{el % 60:02d}"
@@ -163,10 +170,10 @@ class Console:
             head += DIM(" ⟳")
         return f"{head} › "
 
-    # ---------- trascrizione in streaming (solo mentre la console è aperta) ----------
+    # ---------- streaming transcription (only while the console is open) ----------
     def _bg(self):
-        """Mostra le righe live. Di norma trascrive il live worker del daemon e qui si legge soltanto;
-        se il worker non c'è (live_transcribe spento), trascrive la console stessa."""
+        """Shows the live lines. Normally the daemon's live worker transcribes and here we only read;
+        if there is no worker (live_transcribe off), the console transcribes itself."""
         from .live import Cleaner
         cleaning = threading.Event()
         last_speech = time.time()
@@ -189,21 +196,21 @@ class Console:
                 else:
                     with self.lock:
                         if lt.asr is None:
-                            self.say(DIM("carico il modello di trascrizione …"))
+                            self.say(DIM("loading the transcription model …"))
                             lt.load()
                             if time.time() - st["since"] - lt.cursor > 60:
-                                self.say(DIM("recupero l'audio già registrato …"))
+                                self.say(DIM("catching up on the audio already recorded …"))
                                 lt.update()
                         _, draft, trailing = lt.step()
             except Exception as e:  # noqa: BLE001
-                self.say(RED(f"trascrizione live: {e}"))
+                self.say(RED(f"live transcription: {e}"))
                 self.stop_ev.wait(5)
                 continue
             if trailing < 0.3:
                 last_speech = time.time()
             lines, fixed, names = lt.lines(), lt.cleaned(), lt.names()
             new = [i for i in sorted(fixed) if i not in shown and i < len(lines)]
-            if first:  # all'apertura solo le ultime righe
+            if first:  # on opening only the last lines
                 shown.update(new[:-10])
                 new = new[-10:]
             shown.update(new)
@@ -222,7 +229,7 @@ class Console:
                             cleaning.clear()
                     threading.Thread(target=work, daemon=True).start()
 
-    # ---------- comandi ----------
+    # ---------- commands ----------
     def window(self, lines: list[Line], minutes: float) -> list[Line]:
         if not lines:
             return []
@@ -232,18 +239,18 @@ class Console:
     def claude(self, question: str, lines: list[Line], scope: str, mdir: Path):
         from .summarize import ask
         if not lines:
-            self.info("niente da riassumere: nessun parlato trascritto.")
+            self.info("nothing to recap: no speech transcribed.")
             return
         notes = user_notes_of(mdir)
         text = "\n".join(f"[{fmt_ts(l.start)}] {l.speaker}: {l.text}" for l in lines)
         if notes:
-            text = f"APPUNTI DELL'UTENTE:\n{notes}\n\n{text}"
+            text = f"THE USER'S NOTES:\n{notes}\n\n{text}"
         t = time.time()
         try:
             with self.thinking():
                 out = ask(self.s, text, question, scope)
         except Exception as e:  # noqa: BLE001
-            self.error(f"Claude non disponibile: {e}")
+            self.error(f"Claude not available: {e}")
             return
         if self.cancelled():
             return
@@ -257,31 +264,31 @@ class Console:
         if v.startswith("/"):
             v = v[1:]
             if v not in SLASH_ALIASES:
-                self.error(f"comando sconosciuto: /{v}  (/help per l'elenco)")
+                self.error(f"unknown command: /{v}  (/help for the list)")
                 return True
-        if v in ("q", "esci", "exit", "quit"):
+        if v in QUIT_CMDS:
             return False
-        if v in ("h", "aiuto", "help", "?"):
+        if v in HELP_CMDS:
             self.info(__doc__.split("\n", 2)[2].rstrip())
-        elif v in ("s", "stato", "status"):
+        elif v in STATUS_CMDS:
             from .cli import main
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 main(["status"])
             self.info(buf.getvalue().rstrip())
-        elif v in ("r", "riassumi", "riassunto"):
+        elif v in RECAP_CMDS:
             mins = float(arg) if arg.strip() else 5
             lines, mdir, rec = self.lines()
-            scope = f"degli ultimi {mins:g} minuti della riunione{' in corso' if rec else ''}"
+            scope = f"of the last {mins:g} minutes of the {'ongoing ' if rec else ''}meeting"
             self.claude(RECAP, self.window(lines, mins), scope, mdir)
-        elif v in ("t", "trascrizione", "transcript"):
+        elif v in TRANSCRIPT_CMDS:
             mins = float(arg) if arg.strip() else 5
             lines, _, _ = self.lines()
             rows = [_fmt(l) for l in self.window(lines, mins)]
-            self.out("\n".join(rows)) if rows else self.info("(nessun parlato)")
-        elif v in ("n", "nota"):
+            self.out("\n".join(rows)) if rows else self.info("(no speech)")
+        elif v in NOTE_CMDS:
             if not arg.strip():
-                self.error("scrivi il testo dell'appunto: n <testo>")
+                self.error("type the text of the note: n <text>")
                 return True
             st = self._state()
             mdir, el = None, None
@@ -289,8 +296,8 @@ class Console:
                 mdir, el = Path(st["meeting_dir"]), time.time() - st["since"]
                 with open(mdir / "notes.txt", "a") as f:
                     f.write(f"- [{fmt_ts(el)}] {arg.strip()}\n")
-            self.info("appunto salvato, lo passo al segretario …" if mdir else
-                      "nessuna riunione in corso: lo uso solo per Jira …")
+            self.info("note saved, passing it to the secretary …" if mdir else
+                      "no meeting in progress: using it only for Jira …")
             text = arg.strip()
 
             def secretary(text=text, mdir=mdir, el=el):
@@ -306,21 +313,21 @@ class Console:
                 msgs = jira_command(self.s, mdir, arg)
             self.answer("\n".join(msgs), time.time() - t)
         elif v == "start":
-            _send(f"start {arg}".strip()); self.info("● registrazione avviata")
+            _send(f"start {arg}".strip()); self.info("● recording started")
         elif v == "stop":
-            _send("stop"); self.info("■ registrazione fermata: transcript completo e note tra qualche minuto")
+            _send("stop"); self.info("■ recording stopped: full transcript and notes in a few minutes")
         elif v == "split":
-            _send(f"split {arg}".strip()); self.info("✂ registrazione divisa: la nuova riunione comincia adesso")
+            _send(f"split {arg}".strip()); self.info("✂ recording split: the new meeting starts now")
         elif v == "live":
             self.show_live = not self.show_live
-            self.info(f"righe live {'visibili' if self.show_live else 'nascoste'}")
+            self.info(f"live lines {'shown' if self.show_live else 'hidden'}")
         elif line.strip():
             self.question(line.strip())
         return True
 
     def question(self, q: str):
         lines, mdir, rec = self.lines()
-        self.claude(q, lines, "della riunione in corso finora" if rec else "dell'ultima riunione", mdir)
+        self.claude(q, lines, "of the meeting in progress so far" if rec else "of the last meeting", mdir)
 
     def run(self):
         try:
@@ -336,14 +343,14 @@ class Console:
         except ImportError:
             readline, hist = None, None
         st = self._state()
-        print(BOLD("taccuino") + DIM("  r = riassumi 5 min · t = trascrizione · n = nota · h = aiuto · q = esci"))
+        print(BOLD("taccuino") + DIM("  r = recap 5 min · t = transcript · n = note · h = help · q = quit"))
         if not st:
-            print(RED("il daemon non è attivo: ") + "taccuino install-service")
+            print(RED("the daemon is not running: ") + "taccuino install-service")
         mdir, st = self.meeting()
         if st and st["recording"] and mdir:
             behind = (time.time() - st["since"]) - self._lt(mdir).cursor
             if behind > 60:
-                print(DIM(f"recupero {behind / 60:.0f} min di audio già registrato…"))
+                print(DIM(f"catching up on {behind / 60:.0f} min of audio already recorded…"))
         threading.Thread(target=self._bg, daemon=True).start()
         try:
             while True:
@@ -352,7 +359,7 @@ class Console:
                         print(p)
                     self._backlog.clear()
                     self._drawn = False
-                    self.waiting = not readline  # con readline lo attiva il pre-input hook, a prompt disegnato
+                    self.waiting = not readline  # with readline the pre-input hook sets it, once the prompt is drawn
                 try:
                     line = input(self.prompt())
                 except EOFError:
@@ -368,11 +375,11 @@ class Console:
                     if not self.handle(line):
                         break
                 except KeyboardInterrupt:
-                    print(DIM("annullato"))
+                    print(DIM("cancelled"))
                 except SystemExit as e:
                     print(RED(str(e)))
                 except Exception as e:  # noqa: BLE001
-                    print(RED(f"errore: {e}"))
+                    print(RED(f"error: {e}"))
         finally:
             self.stop_ev.set()
             if readline and hist:

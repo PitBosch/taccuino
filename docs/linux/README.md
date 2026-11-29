@@ -1,44 +1,45 @@
-# Taccuino su Linux
+# Taccuino on Linux
 
-> **Stato**: il codice Linux è quello della prima versione di Taccuino (sviluppata e usata su Linux con Intel Iris Xe),
-> spostato in `taccuino/platforms/linux/` senza cambiarne il comportamento. Dopo la ristrutturazione **non è stato
-> riprovato su una macchina Linux reale**: i test automatici coprono l'interfaccia e il rilevamento del microfono,
-> non la cattura audio né systemd. Se qualcosa non va, segnalalo.
+> **Status**: the Linux code is the one of Taccuino's first version (developed and used on Linux with Intel Iris Xe),
+> moved to `taccuino/platforms/linux/` without changing its behaviour. The automated tests cover the interface and
+> microphone detection, not audio capture or systemd. Parakeet (build, streaming, daemon) has been run on Linux; a
+> real call with Parakeet has not been tried yet. If something does not work, report it.
 
-## Come funziona qui
+## How it works here
 
-- **Audio**: ffmpeg legge due sorgenti PipeWire/PulseAudio (microfono e monitor dell'uscita) e scrive un FLAC stereo
-  16 kHz: L = microfono, R = audio di sistema.
-- **Rilevamento riunioni**: PipeWire (`pw-dump`): stream di input audio che non siano il monitor né Taccuino stesso.
-- **Servizio**: unità systemd utente (`~/.config/systemd/user/taccuino.service`).
-- **Dati**: `~/.local/share/taccuino` (modelli, riunioni, `config.json`). Note in `~/Documents/Taccuino`.
+- **Audio**: ffmpeg reads two PipeWire/PulseAudio sources (microphone and output monitor) and writes a 16 kHz stereo
+  FLAC: L = microphone, R = system audio.
+- **Meeting detection**: PipeWire (`pw-dump`): audio input streams that are neither the monitor nor Taccuino itself.
+- **Service**: systemd user unit (`~/.config/systemd/user/taccuino.service`).
+- **Data**: `~/.local/share/taccuino` (models, meetings, `config.json`). Notes in `~/Documents/Taccuino`.
 
-Codice: `taccuino/platforms/linux/`.
+Code: `taccuino/platforms/linux/`.
 
-## Installazione
+## Installation
 
 ```bash
+sudo apt install git cmake g++ ffmpeg python3-venv   # git/cmake/g++ build the Parakeet library
 git clone https://github.com/PitBosch/taccuino && cd taccuino
 python3 -m venv .venv && .venv/bin/pip install -e .
-.venv/bin/taccuino doctor                       # deve comparire GPU (e NPU sui Core Ultra)
-.venv/bin/taccuino setup --download --service   # profilo e modello per la tua macchina, Whisper, servizio systemd
+.venv/bin/taccuino doctor                       # what is missing
+.venv/bin/taccuino setup --download --service   # Parakeet: builds the library, downloads the model, systemd service
 journalctl --user -u taccuino -f                # log
 ```
 
-Requisiti: PipeWire con pipewire-pulse, ffmpeg, Claude Code autenticato (`claude` nel PATH), driver Intel per la GPU
-(se `taccuino devices` non la vede: `sudo usermod -aG render $USER` e rientra nella sessione). Per l'NPU:
-[intel/linux-npu-driver](https://github.com/intel/linux-npu-driver) e OpenVINO ≥ 2026.4.
+Requirements: PipeWire with pipewire-pulse, ffmpeg, an authenticated Claude Code (`claude` in the PATH), a CPU with
+AVX2 (AVX512 is faster). For Whisper on the GPU instead (`setup --profile xe`): the Intel GPU drivers (if
+`taccuino devices` does not see it: `sudo usermod -aG render $USER` and log in again). For the NPU:
+[intel/linux-npu-driver](https://github.com/intel/linux-npu-driver) and OpenVINO ≥ 2026.4.
 
-## Prova
+## Try it
 
-1. `taccuino start "prova"`, parla 1-2 minuti, `taccuino stop` → dopo qualche minuto la nota in `~/Documents/Taccuino`.
-2. Apri una call: entro ~5 s `taccuino status` deve dire "registrazione in corso".
-3. Fermare: `taccuino quit`. Togliere il servizio: `taccuino uninstall-service`.
+1. `taccuino start "test"`, speak for 1-2 minutes, `taccuino stop` → after a few minutes the note is in `~/Documents/Taccuino`.
+2. Open a call: within ~5 s `taccuino status` must say "● recording".
+3. To stop: `taccuino quit`. To remove the service: `taccuino uninstall-service`.
 
-## Limiti e cose da sapere
+## Limits and things to know
 
-- **NPU**: sul Core Ultra 7 155H (Windows) l'NPU ha dato `DEVICE_LOST` in call lunghe; su Linux non misurato. Il
-  profilo consigliato resta la GPU (`xe`).
-- **RAM**: vedi `docs/windows/README.md`: stesso modello, stessi numeri (non misurati su Linux).
-- Con gli altoparlanti il microfono riprende anche la call: le righe doppie vengono scartate per similarità.
-  Le cuffie restano meglio.
+- **RAM**: Parakeet ~230 MB in the live worker (measured on this platform); Whisper turbo int8 ~1–2 GB.
+- **NPU**: on the Core Ultra 7 155H (Windows) the NPU gave `DEVICE_LOST` in long calls; not measured on Linux.
+- With speakers the microphone also picks up the call: the duplicated lines are dropped by similarity.
+  Headphones are better.

@@ -1,8 +1,8 @@
-"""Confronta modelli ASR OpenVINO sullo stesso audio (velocità + testo).
+"""Compares OpenVINO ASR models on the same audio (speed + text).
 
   .venv/bin/python scripts/bench_asr.py audio.wav --device GPU --seconds 120 \
       OpenVINO/whisper-large-v3-turbo-int8-ov paloik/Qwen3-ASR-1.7B-int8-ov
-Nessuna riproduzione audio: il file viene solo decodificato.
+No audio playback: the file is only decoded.
 """
 import argparse
 import gc

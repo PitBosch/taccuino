@@ -1,5 +1,5 @@
-"""Windows: quali app stanno usando il microfono, dal registro "privacy microfono" (CapabilityAccessManager),
-dove ogni app che sta usando il microfono ha LastUsedTimeStop = 0."""
+"""Windows: which apps are using the microphone, from the "microphone privacy" registry (CapabilityAccessManager),
+where every app currently using the microphone has LastUsedTimeStop = 0."""
 from __future__ import annotations
 
 import os
@@ -11,7 +11,7 @@ CONSENT_KEY = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManage
 
 
 def _win_entries() -> list[tuple[str, bool, int, int]]:
-    """(nome chiave, non-pacchettizzata?, LastUsedTimeStart, LastUsedTimeStop) per ogni app nel registro."""
+    """(key name, non-packaged?, LastUsedTimeStart, LastUsedTimeStop) for every app in the registry."""
     import winreg
     out = []
 
@@ -44,7 +44,7 @@ def _win_entries() -> list[tuple[str, bool, int, int]]:
 
 
 def _app_name(key: str, nonpackaged: bool) -> tuple[str, str]:
-    """Nome leggibile e "binario": C:#Program Files#Google#Chrome#Application#chrome.exe → (chrome, chrome.exe);
+    """Readable name and "binary": C:#Program Files#Google#Chrome#Application#chrome.exe → (chrome, chrome.exe);
     MSTeams_8wekyb3d8bbwe → (MSTeams, MSTeams)."""
     if nonpackaged:
         exe = key.replace("#", "\\").rsplit("\\", 1)[-1]
@@ -57,7 +57,7 @@ def users_from_entries(entries, ignore_apps: list[str], own_exes: set[str]) -> l
     ignore = {a.lower() for a in ignore_apps}
     users = []
     for key, nonpackaged, start, stop in entries:
-        if not (start > 0 and stop == 0):  # in uso adesso
+        if not (start > 0 and stop == 0):  # in use right now
             continue
         app, binary = _app_name(key, nonpackaged)
         path = key.replace("#", "\\").lower()
@@ -74,7 +74,7 @@ def mic_users(ignore_apps: list[str], ignore_pids: set[int] = frozenset()) -> li
         entries = _win_entries()
     except Exception:  # noqa: BLE001
         return []
-    # la cattura la fa questo stesso python (soundcard): non è una riunione
+    # the capture is done by this same python (soundcard): not a meeting
     own = {os.path.normcase(os.path.abspath(p)).lower() for p in (sys.executable, getattr(sys, "_base_executable", ""))
            if p}
     own |= {o.replace("python.exe", "pythonw.exe") for o in own} | {o.replace("pythonw.exe", "python.exe") for o in own}

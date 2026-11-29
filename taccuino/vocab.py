@@ -1,15 +1,15 @@
-"""Vocabolario dal vault Obsidian: nomi, progetti, aziende e termini che probabilmente sentirai nelle call.
+"""Vocabulary from the Obsidian vault: names, projects, companies and terms you will probably hear in calls.
 
-  taccuino vocabolario [--vault PERCORSO]
+  taccuino vocabulary [--vault PATH]
 
-1. In locale si estraggono solo i *candidati*: titoli delle note, [[link]] e alias, #tag, alias nel frontmatter,
-   nomi propri (parole maiuscole a metà frase), sigle e CamelCase, con il numero di note in cui compaiono.
-   Il testo delle note NON lascia il computer.
-2. Haiku sceglie dall'elenco i termini utili (persone, progetti, aziende, prodotti, gergo tecnico), nella
-   grafia corretta, e scarta le parole comuni.
-3. Il risultato va in `vocabulary.txt` (nella cartella dati): lo usano Whisper (i più importanti),
-   la correzione di Haiku, il segretario e le note. Il daemon lo rigenera da solo ogni `vocab_refresh_days`.
-Funziona uguale su Linux e Windows (vault cercato anche in Documenti e OneDrive).
+1. Locally only the *candidates* are extracted: note titles, [[links]] and aliases, #tags, frontmatter aliases,
+   proper nouns (capitalised words mid-sentence), acronyms and CamelCase, with the number of notes they appear in.
+   The text of the notes does NOT leave the computer.
+2. Haiku picks the useful terms from the list (people, projects, companies, products, technical jargon), in the
+   correct spelling, and drops common words.
+3. The result goes to `vocabulary.txt` (in the data folder): used by Whisper (the most important ones),
+   Haiku's corrections, the secretary and the notes. The daemon rebuilds it by itself every `vocab_refresh_days`.
+Works the same on Linux and Windows (the vault is also searched in Documents and OneDrive).
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ _FRONT = re.compile(r"^---\n(.*?)\n---", re.S)
 
 
 def find_vault(s: Settings) -> Path | None:
-    """Il vault configurato, altrimenti quello con più note tra home, Documenti e OneDrive."""
+    """The configured vault, otherwise the one with the most notes among home, Documents and OneDrive."""
     if s.vault_path:
         p = Path(s.vault_path).expanduser()
         return p if p.is_dir() else None
@@ -56,17 +56,17 @@ def find_vault(s: Settings) -> Path | None:
                     found.add(o.parent)
     if not found:
         return None
-    # un vault dentro un altro (es. la cartella Desktop con dentro il vero vault) → vale quello più interno
+    # a vault inside another (e.g. the Desktop folder holding the real vault) → the innermost one counts
     found = {v for v in found if not any(v != w and v in w.parents for w in found)}
-    out = Path(s.output_dir).expanduser()  # se le note vanno già in un vault, è quello
+    out = Path(s.output_dir).expanduser()  # if the notes already go into a vault, that is the one
     for v in found:
         if v == out or v in out.parents:
             return v
-    return max(found, key=lambda v: sum(1 for _ in islice(_notes(v), 2000)))  # conteggio limitato: niente scansioni infinite
+    return max(found, key=lambda v: sum(1 for _ in islice(_notes(v), 2000)))  # bounded count: no endless scans
 
 
 def _notes(vault: Path):
-    """Note .md del vault, senza cartelle nascoste, ambienti virtuali e dipendenze."""
+    """The vault's .md notes, without hidden folders, virtual environments and dependencies."""
     for dirpath, dirs, files in os.walk(vault):
         dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and d not in _NOT_NOTES and not d.startswith(".")]
         for f in files:
@@ -75,9 +75,9 @@ def _notes(vault: Path):
 
 
 def candidates(vault: Path, limit: int = 1200) -> list[tuple[str, int]]:
-    """(termine, in quante note compare), ordinati per importanza. Solo estrazione locale."""
+    """(term, how many notes it appears in), sorted by importance. Local extraction only."""
     docs: dict[str, set[int]] = defaultdict(set)
-    strong: Counter = Counter()  # titoli, link, alias e tag: segnali forti
+    strong: Counter = Counter()  # titles, links, aliases and tags: strong signals
     for i, p in enumerate(_notes(vault)):
         title = _DATE.sub("", p.stem).strip(" _-")
         if 2 < len(title) <= 50:
@@ -112,18 +112,18 @@ def candidates(vault: Path, limit: int = 1200) -> list[tuple[str, int]]:
     return [(t, len(docs[t])) for t in best]
 
 
-PROMPT = """Qui sotto ci sono termini estratti automaticamente dalle note Obsidian dell'utente (tra parentesi:
-in quante note compaiono). Serve un VOCABOLARIO per migliorare la trascrizione automatica delle sue riunioni.
+PROMPT = """Below are terms extracted automatically from the user's Obsidian notes (in brackets:
+how many notes they appear in). A VOCABULARY is needed to improve the automatic transcription of their meetings.
 
-Tieni solo termini che potrebbero essere PRONUNCIATI in una riunione e che un riconoscitore vocale sbaglierebbe:
-nomi di persone, aziende, clienti, progetti, prodotti, luoghi poco comuni, sigle, gergo tecnico, nomi di strumenti.
-Scarta parole comuni italiane/inglesi, titoli di note generici, date, frasi, nomi di file, tag organizzativi.
-Usa la grafia corretta e canonica (es. "Kubernetes", "PostgreSQL", "Marco Rossi"); unisci i doppioni.
-Ordina dal più importante (più frequente/specifico) al meno. Massimo {n} termini.
+Keep only terms that could be SPOKEN in a meeting and that a speech recogniser would get wrong:
+names of people, companies, clients, projects, products, uncommon places, acronyms, technical jargon, tool names.
+Drop common Italian/English words, generic note titles, dates, sentences, file names, organisational tags.
+Use the correct, canonical spelling (e.g. "Kubernetes", "PostgreSQL", "Mario Rossi"); merge duplicates.
+Sort from the most important (most frequent/specific) to the least. At most {n} terms.
 
-Rispondi SOLO con i termini, uno per riga, senza numeri né commenti. Non usare strumenti.
+Reply ONLY with the terms, one per line, without numbers or comments. Do not use tools.
 
-TERMINI:
+TERMS:
 {terms}
 """
 
@@ -132,12 +132,12 @@ def build(s: Settings, vault: Path | None = None, log=print, max_terms: int = 30
     from .summarize import run_claude
     vault = vault or find_vault(s)
     if not vault:
-        raise SystemExit("Nessun vault Obsidian trovato: `taccuino config vault_path PERCORSO`")
+        raise SystemExit("No Obsidian vault found: `taccuino config vault_path PATH`")
     t = time.time()
     cands = candidates(vault)
-    log(f"vault {vault}: {len(cands)} termini candidati ({time.time() - t:.1f}s), li passo a Haiku …")
+    log(f"vault {vault}: {len(cands)} candidate terms ({time.time() - t:.1f}s), passing them to Haiku …")
     terms: list[str] = []
-    for i in range(0, len(cands), 600):  # a blocchi, per non mandare elenchi enormi
+    for i in range(0, len(cands), 600):  # in blocks, so no huge lists are sent
         chunk = "\n".join(f"{c} ({n})" for c, n in cands[i:i + 600])
         out = run_claude(s, PROMPT.format(n=max_terms if i == 0 else max_terms // 2, terms=chunk), timeout=300)
         for line in out.splitlines():
@@ -148,12 +148,12 @@ def build(s: Settings, vault: Path | None = None, log=print, max_terms: int = 30
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     VOCAB_PATH.write_text("\n".join(terms) + "\n", encoding="utf-8")
     META_PATH.write_text(json.dumps({"vault": str(vault), "built": time.time(), "terms": len(terms)}))
-    log(f"vocabolario: {len(terms)} termini → {VOCAB_PATH}")
+    log(f"vocabulary: {len(terms)} terms → {VOCAB_PATH}")
     return terms
 
 
 def terms(s: Settings) -> list[str]:
-    """Vocabolario effettivo: quello scritto a mano in config (prima) + quello dal vault."""
+    """Effective vocabulary: the one written by hand in config (first) + the one from the vault."""
     manual = [t.strip() for t in re.split(r"[,\n]", s.vocabulary or "") if t.strip()]
     auto = VOCAB_PATH.read_text(encoding="utf-8").splitlines() if VOCAB_PATH.exists() else []
     seen, out = set(), []
@@ -164,20 +164,25 @@ def terms(s: Settings) -> list[str]:
     return out
 
 
-PROJECT_FILE = "Vocabolario.md"  # vocabolario di progetto nella KB: `- Termine — nota`, una voce per riga
-WHISPER_CHARS = 450  # il prompt di Whisper è corto (~224 token)
+# project vocabulary in the KB: `- Term — note`, one entry per line. "Vocabolario.md" is the name used by older
+# versions and still read.
+PROJECT_FILES = ("Vocabulary.md", "Vocabolario.md")
+PROJECT_FILE = PROJECT_FILES[0]
+WHISPER_CHARS = 450  # Whisper's prompt is short (~224 tokens)
 
 
 def project_entries(s: Settings, folder: str | None = None) -> list[str]:
-    """Voci "Termine — nota" dei `Vocabolario.md` nella cartella scelta e nei suoi genitori; cartella ancora
-    ignota (None) → di tutti i progetti della KB. Una voce a testa per file, così nessun progetto resta fuori."""
+    """"Term — note" entries of the `Vocabulary.md` files in the chosen folder and its parents; folder still
+    unknown (None) → of all the KB's projects. One entry per file in turn, so no project is left out."""
     root = Path(s.output_dir)
     if folder:
-        files = [d / PROJECT_FILE for d in [root / folder, *(root / folder).parents] if d == root or root in d.parents]
+        dirs = [d for d in [root / folder, *(root / folder).parents] if d == root or root in d.parents]
+        files = [d / name for d in dirs for name in PROJECT_FILES]
     elif folder is None and root.is_dir():
-        files = [f for f in root.rglob(PROJECT_FILE) if not any(p in s.exclude_folders for p in f.relative_to(root).parts)]
+        files = [f for name in PROJECT_FILES for f in root.rglob(name)
+                 if not any(p in s.exclude_folders for p in f.relative_to(root).parts)]
     else:
-        files = [root / PROJECT_FILE]
+        files = [root / name for name in PROJECT_FILES]
     per_file = []
     for f in files:
         try:
@@ -188,9 +193,9 @@ def project_entries(s: Settings, folder: str | None = None) -> list[str]:
 
 
 def prompt_text(s: Settings, limit: int | None = None, folder: str | None = None) -> str:
-    """Per i prompt. `folder`: cartella scelta per la riunione (None = ancora ignota, vale tutta la KB).
-    limit → Whisper: solo i termini (progetto prima, poi vault), i primi `limit` e al massimo WHISPER_CHARS caratteri.
-    Senza limit → Haiku: voci di progetto complete di nota (incluso "trascritto anche come …") e poi i termini."""
+    """For the prompts. `folder`: folder chosen for the meeting (None = still unknown, the whole KB counts).
+    limit → Whisper: terms only (project first, then vault), the first `limit` and at most WHISPER_CHARS characters.
+    No limit → Haiku: project entries with their note (including "also transcribed as …") and then the terms."""
     proj = project_entries(s, folder)
     if limit:
         names = [e.split(" — ")[0].replace("*", "").replace("`", "").strip() for e in proj]

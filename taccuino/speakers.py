@@ -1,16 +1,16 @@
-"""Voci distinte sul canale "Call" durante la trascrizione live, in modo leggero.
+"""Distinct voices on the "Call" channel during live transcription, lightweight.
 
-Per ogni riga "Call" fissata si calcola un embedding vocale (wespeaker via sherpa-onnx, 1 thread, al massimo i primi
-~3 s di parlato: ~70-110 ms di CPU) e lo si confronta con i centroidi delle voci già sentite (similarità coseno):
-  - similarità migliore ≥ `speaker_threshold` → stessa voce (il centroide si aggiorna, media mobile);
-  - altrimenti, se la riga ha abbastanza parlato (≥ MIN_NEW_SECS), nasce una voce nuova: "Call A", "Call B", …;
-  - righe troppo corte non creano voci: vanno alla più simile se sopra soglia, altrimenti restano "Call".
-Oltre MAX_VOICES voci si assegna sempre alla più simile.
+For every committed "Call" line a voice embedding is computed (wespeaker via sherpa-onnx, 1 thread, at most the first
+~3 s of speech: ~70-110 ms of CPU) and compared with the centroids of the voices heard so far (cosine similarity):
+  - best similarity ≥ `speaker_threshold` → same voice (the centroid is updated, running mean);
+  - otherwise, if the line has enough speech (≥ MIN_NEW_SECS), a new voice is born: "Call A", "Call B", …;
+  - lines that are too short create no voices: they go to the most similar one if above threshold, else stay "Call".
+Beyond MAX_VOICES voices a line always goes to the most similar one.
 
-Lo stato (centroidi) sta in `live.speakers.json` nella cartella della riunione: se il worker riparte o la console
-diventa lei a trascrivere, le etichette restano le stesse. Scrive solo il processo che trascrive (lock `live.lock`),
-gli altri al massimo leggono. Il modello si carica solo alla prima riga "Call"; se sherpa_onnx o il modello mancano,
-le righe restano "Call" (lo si scrive nel log una volta sola).
+The state (centroids) lives in `live.speakers.json` in the meeting folder: if the worker restarts or the console
+takes over transcription, the labels stay the same. Only the transcribing process writes (lock `live.lock`),
+the others at most read. The model is loaded only at the first "Call" line; if sherpa_onnx or the model are missing,
+lines stay "Call" (logged only once).
 """
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ from pathlib import Path
 import numpy as np
 
 MAX_VOICES = 8
-MAX_SECS = 3.0       # parlato massimo usato per l'embedding (tempo di CPU quasi lineare nella durata)
-MIN_NEW_SECS = 1.0   # sotto, la riga non crea una voce nuova (embedding poco affidabile)
-MIN_SECS = 0.5       # sotto, nemmeno si prova a riconoscerla
+MAX_SECS = 3.0       # maximum speech used for the embedding (CPU time almost linear in the duration)
+MIN_NEW_SECS = 1.0   # below this, the line creates no new voice (unreliable embedding)
+MIN_SECS = 0.5       # below this, no recognition is even attempted
 FILE = "live.speakers.json"
 
 
@@ -33,7 +33,7 @@ def voice_label(i: int) -> str:
 
 
 def is_call(speaker: str) -> bool:
-    """True per "Call" e per le voci "Call A", "Call B", … (non per i nomi dati da Haiku)."""
+    """True for "Call" and for the voices "Call A", "Call B", … (not for the names Haiku gave)."""
     return speaker == "Call" or (speaker.startswith("Call ") and len(speaker) == 6 and speaker[5].isupper())
 
 
@@ -44,18 +44,18 @@ def _unit(v: np.ndarray) -> np.ndarray:
 
 
 class Voices:
-    """Clustering online degli embedding: centroidi normalizzati, similarità coseno."""
+    """Online clustering of the embeddings: normalised centroids, cosine similarity."""
 
     def __init__(self, path: Path | None, threshold: float, max_voices: int = MAX_VOICES):
         self.path, self.threshold, self.max_voices = path, threshold, max_voices
-        self.sums: list[np.ndarray] = []  # somma degli embedding normalizzati (il centroide è la sua direzione)
+        self.sums: list[np.ndarray] = []  # sum of the normalised embeddings (the centroid is its direction)
         self.counts: list[int] = []
         self._mtime = None
         self.load()
 
-    # ---------- stato su disco ----------
+    # ---------- state on disk ----------
     def load(self):
-        """Ricarica lo stato se il file è cambiato (un altro processo può aver trascritto nel frattempo)."""
+        """Reloads the state if the file changed (another process may have transcribed meanwhile)."""
         if self.path is None:
             return
         try:
@@ -79,7 +79,7 @@ class Voices:
         tmp.write_text(json.dumps(data), encoding="utf-8")
         try:
             os.replace(tmp, self.path)
-        except OSError:  # Windows: un lettore può avere il file aperto
+        except OSError:  # Windows: a reader may have the file open
             self.path.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
             tmp.unlink(missing_ok=True)
         try:
@@ -87,9 +87,9 @@ class Voices:
         except OSError:
             self._mtime = None
 
-    # ---------- assegnazione ----------
+    # ---------- assignment ----------
     def best(self, emb: np.ndarray) -> tuple[int, float]:
-        """(indice, similarità) della voce più simile; (-1, -1) se non ce n'è ancora nessuna."""
+        """(index, similarity) of the most similar voice; (-1, -1) if there are none yet."""
         if not self.sums:
             return -1, -1.0
         e = _unit(emb)
@@ -98,11 +98,11 @@ class Voices:
         return i, sims[i]
 
     def assign(self, emb: np.ndarray, speech_secs: float) -> str:
-        """Etichetta per una riga "Call" con questo embedding e `speech_secs` secondi di parlato."""
+        """Label for a "Call" line with this embedding and `speech_secs` seconds of speech."""
         self.load()
         i, sim = self.best(emb)
         if i >= 0 and (sim >= self.threshold or len(self.sums) >= self.max_voices):
-            if speech_secs >= MIN_NEW_SECS:  # le righe corte non spostano il centroide
+            if speech_secs >= MIN_NEW_SECS:  # short lines do not move the centroid
                 self.sums[i] = self.sums[i] + _unit(emb)
                 self.counts[i] += 1
                 self.save()
@@ -116,7 +116,7 @@ class Voices:
 
 
 class Embedder:
-    """Estrattore di embedding wespeaker, caricato alla prima richiesta; None se non disponibile."""
+    """Wespeaker embedding extractor, loaded on first use; None if not available."""
 
     def __init__(self, log=print):
         self.log, self.ex, self.failed = log, None, False
@@ -132,13 +132,13 @@ class Embedder:
             from .engines import embedding_model
             model = embedding_model()
             if model is None:
-                raise FileNotFoundError("modello di embedding non scaricato (taccuino download)")
+                raise FileNotFoundError("embedding model not downloaded (taccuino download)")
             cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=model, num_threads=1)
             self.ex = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
             return True
         except Exception as e:  # noqa: BLE001
             self.failed = True
-            self.log(f"voci della call: non disponibili ({e}); le righe restano \"Call\"")
+            self.log(f"call voices: not available ({e}); lines stay \"Call\"")
             return False
 
     def __call__(self, samples: np.ndarray, sr: int) -> np.ndarray | None:
@@ -153,19 +153,19 @@ class Embedder:
             return np.asarray(self.ex.compute(st), dtype=np.float32)
         except Exception as e:  # noqa: BLE001
             self.failed, self.ex = True, None
-            self.log(f"voci della call: errore dell'embedding ({e}); le righe restano \"Call\"")
+            self.log(f"call voices: embedding error ({e}); lines stay \"Call\"")
             return None
 
 
 class CallSpeakers:
-    """Collega `LiveTranscript` a embedding + clustering: dà l'etichetta alle righe "Call" appena fissate."""
+    """Connects `LiveTranscript` to embedding + clustering: labels the "Call" lines just committed."""
 
     def __init__(self, mdir: Path, threshold: float, log=print, embedder=None):
         self.voices = Voices(Path(mdir) / FILE, threshold)
         self.embed = embedder or Embedder(log)
 
     def label(self, call_audio: np.ndarray, speech: np.ndarray, frame: int, sr: int) -> str:
-        """call_audio: canale Call della riga; speech: maschera dei frame con parlato (lunghezza = frame interi)."""
+        """call_audio: the line's Call channel; speech: mask of frames with speech (length = whole frames)."""
         idx = np.flatnonzero(speech)
         if not len(idx):
             return "Call"

@@ -1,8 +1,8 @@
-"""Cattura audio (solo registrazione, mai riproduzione).
+"""Audio capture (recording only, never playback).
 
-Linux: ffmpeg legge due sorgenti PipeWire/PulseAudio e scrive un FLAC stereo 16 kHz
-  (canale L = microfono, tu + chi è in stanza; canale R = audio di sistema, chi è in call).
-Windows: stesso FLAC, catturato via WASAPI (vedi winaudio.py).
+Linux: ffmpeg reads two PipeWire/PulseAudio sources and writes a 16 kHz stereo FLAC
+  (L channel = microphone, you + people in the room; R channel = system audio, people on the call).
+Windows: same FLAC, captured via WASAPI (see platforms/windows/audio.py).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ SR = 16000
 
 
 def load_channels(path: str | Path) -> np.ndarray:
-    """Decodifica (senza riprodurre) in float32 16 kHz, forma (n, canali)."""
+    """Decodes (without playing) to float32 16 kHz, shape (n, channels)."""
     probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
                             "stream=channels", "-of", "csv=p=0", str(path)], capture_output=True, text=True,
                            **NO_WINDOW)
@@ -30,7 +30,7 @@ def load_channels(path: str | Path) -> np.ndarray:
 
 
 def speech_ratio(x: np.ndarray, threshold=0.01) -> float:
-    """Frazione approssimativa di frame da 30 ms con energia sopra soglia."""
+    """Approximate fraction of 30 ms frames with energy above the threshold."""
     n = len(x) // 480
     if n == 0:
         return 0.0

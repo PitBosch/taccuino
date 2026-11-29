@@ -1,4 +1,4 @@
-"""ASR: su errore del device (DEVICE_LOST) ricarica lo stesso modello sullo stesso device e riprova, max 2 volte."""
+"""ASR: on a device error (DEVICE_LOST) reloads the same model on the same device and retries, at most twice."""
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +14,7 @@ class Res:
 
 
 class Pipe:
-    def __init__(self, fails=0, text="ciao a tutti"):
+    def __init__(self, fails=0, text="hello everyone"):
         self.fails, self.text = fails, text
 
     def generate(self, audio, **kw):
@@ -46,12 +46,12 @@ class Retry(unittest.TestCase):
         time.sleep = lambda _: None
         self.addCleanup(lambda: setattr(time, "sleep", real))
 
-    def test_ricarica_la_gpu_e_riprova(self):
+    def test_reloads_the_gpu_and_retries(self):
         a, opened = make()
-        self.assertEqual(a.transcribe(X), "ciao a tutti")
+        self.assertEqual(a.transcribe(X), "hello everyone")
         self.assertEqual(opened, ["GPU"])
 
-    def test_dopo_due_tentativi_solleva_e_non_cambia_device(self):
+    def test_after_two_attempts_raises_and_keeps_the_device(self):
         a, opened = make(reloaded_fails=5)
         with self.assertRaises(RuntimeError):
             a.transcribe(X)
@@ -59,15 +59,15 @@ class Retry(unittest.TestCase):
 
 
 class PromptEcho(unittest.TestCase):
-    def test_scarta_il_prompt_ripetuto_su_silenzio(self):
-        a, _ = make(vocabulary="Quasar Cloud, Orione, Databricks")
-        a.pipe = Pipe(0, "Quasar Cloud, Orione, Databricks")
+    def test_drops_the_prompt_repeated_on_silence(self):
+        a, _ = make(vocabulary="Quasar Cloud, Orion, Databricks")
+        a.pipe = Pipe(0, "Quasar Cloud, Orion, Databricks")
         self.assertEqual(a._transcribe(X), "")
 
-    def test_tiene_le_frasi_vere(self):
-        a, _ = make(vocabulary="Databricks, Orione")
-        a.pipe = Pipe(0, "ho letto i file di Orione ieri")
-        self.assertEqual(a._transcribe(X), "ho letto i file di Orione ieri")
+    def test_keeps_real_sentences(self):
+        a, _ = make(vocabulary="Databricks, Orion")
+        a.pipe = Pipe(0, "I read the Orion files yesterday")
+        self.assertEqual(a._transcribe(X), "I read the Orion files yesterday")
         a.pipe = Pipe(0, "Databricks.")
         self.assertEqual(a._transcribe(X), "Databricks.")
 
