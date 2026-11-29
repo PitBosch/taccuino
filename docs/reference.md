@@ -212,3 +212,5 @@ call voices in the live transcript); downloaded with `taccuino download` or `tac
   `<data>` = `%LOCALAPPDATA%\taccuino` on Windows, `~/.local/share/taccuino` on Linux (or `TACCUINO_HOME`).
 - `<output_dir>/…/*.md`: final notes.
 - Only the transcript text goes to the cloud, sent to Claude through Claude Code. The audio stays on the PC.
+- Recording other people may need their consent (and the GDPR applies in the EU): see
+  [Recording and consent](../README.md#recording-and-consent).

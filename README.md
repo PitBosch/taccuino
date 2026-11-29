@@ -81,6 +81,25 @@ taccuino stop
 The notes go to `output_dir` (by default `Documents/Taccuino`; `taccuino setup --output-dir …` to change it).
 The Italian command names of older versions (`riassumi`, `chiedi`, `sottotitoli`, `vocabolario`) still work.
 
+## Recording and consent
+
+Taccuino records **everyone in the call**, not only you. This is not legal advice, but keep in mind:
+
+- in many jurisdictions recording a conversation requires the consent of all participants, or of some of them;
+- in the EU the GDPR applies to recordings and transcripts of identifiable people;
+- **you** are responsible for informing the participants and for complying with local law and your employer's
+  policies. When a call must not be recorded: `taccuino quit` stops the service, `taccuino config auto_detect false`
+  turns off automatic recording.
+
+What stays where: the **audio** stays on your PC (`<data>/meetings/`, deleted after `keep_audio_days`); the
+**transcript text** (and your vocabulary, notes and questions) is sent to Anthropic through Claude Code to write
+notes, titles and corrections, under your Claude account's terms. See [docs/reference.md](docs/reference.md#data).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party software and models (downloaded by you at setup time, not included in the
+repo) keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## How the repo is organised
 
 ```

@@ -15,6 +15,9 @@ the last check has passed. If a step fails twice, stop and explain to the user w
 - Do not change settings the user already has in `config.json`: `taccuino setup` does not, do not do it by hand.
 - Do not `git push` or modify the repo: you are installing, not developing.
 - Do not run browser tests. Do not record audio without telling the user (the final test needs it: ask).
+- **Tell the user** (once, before step 4) that Taccuino records the other participants too, that they must inform them
+  and follow local law and their employer's rules, and that the transcript text goes to Anthropic: see
+  [Recording and consent](README.md#recording-and-consent).
 
 ## 1. Understand the machine
 
