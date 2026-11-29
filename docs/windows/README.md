@@ -38,8 +38,8 @@ py -3.12 -m venv .venv
 
 If the Parakeet build fails, Whisper on the GPU works as before: `.venv\Scripts\taccuino setup --profile xe --download`.
 
-Requirements: an authenticated Claude Code (`claude -p "hello"` must answer); for Whisper, up-to-date Intel graphics
-drivers (GPU) and the Intel NPU driver if you want the NPU.
+Requirements: see [Requirements](../../README.md#requirements) (in short: a logged-in Claude Code, `claude -p "hello"`
+must answer; for Whisper, up-to-date Intel graphics drivers for the GPU and the Intel NPU driver for the NPU).
 
 To have `taccuino` in any PowerShell, add to the profile (PowerShell 7: `$PROFILE`; Windows PowerShell 5.1 has a
 different profile, `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`):

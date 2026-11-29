@@ -26,8 +26,9 @@ python --version        # needs ≥ 3.10 (3.12 recommended)
   `winget install Git.Git Kitware.CMake`, Visual Studio Build Tools with the "Desktop development with C++" workload,
   `setx PYTHONUTF8 1` (then a new shell is needed: in the following calls use `$env:PYTHONUTF8=1`).
 - **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`, `cmake`, `g++`.
-- In any case an **authenticated Claude Code** is needed: `claude -p "hello"` must answer. If it does not, ask
-  the user to log in (`! claude` in the prompt) and try again.
+- In any case an **authenticated Claude Code** is needed (a Claude account; without it there are no notes, only the
+  local transcript): `claude -p "hello"` must answer. If it does not, ask the user to log
+  in (`! claude` in the prompt) and try again.
 
 Check: `ffmpeg -version`, `ffprobe -version`, `git --version` and `cmake --version` work. Otherwise install them and
 reopen the shell.

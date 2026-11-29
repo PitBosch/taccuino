@@ -29,6 +29,22 @@ Haiku writes the notes in the language spoken in the meeting; the program itself
  system    ──┘    (during the call)    └─ R: remote participants     ─┘
 ```
 
+## Requirements
+
+| what | details |
+|---|---|
+| operating system | Windows 10/11 (tested on Windows 11), or Linux with PipeWire (and pipewire-pulse) |
+| Python | ≥ 3.10 (3.12 recommended) |
+| **Claude Code** | installed and **logged in** (`claude -p "hello"` must answer); it needs a Claude subscription/account. **Without it no notes, titles, folder choice or corrections are produced**: transcription still works, locally |
+| ffmpeg | `ffmpeg` and `ffprobe` in the PATH (external program, not bundled) |
+| CPU (Parakeet, the default) | x86-64 with AVX2 (AVX512 is faster) |
+| RAM and disk | Parakeet: ~230 MB of RAM live (peak ~370 MB on the final note), ~340 MB on disk. Whisper turbo int8: ~1–2 GB of RAM, ~830 MB on disk |
+| to build the Parakeet library | git, cmake and a C++ compiler: g++ on Linux; on Windows Visual Studio Build Tools with the "Desktop development with C++" workload |
+| optional, for Whisper | Intel GPU drivers (profile `xe`) or the Intel NPU driver (profile `npu`) |
+
+Figures measured on an i5-1145G7, see [docs/reference.md](docs/reference.md#models). The installation guides for
+[Windows](docs/windows/README.md) and [Linux](docs/linux/README.md) list the commands that install these.
+
 ## Where to start
 
 | I want to… | go to |
