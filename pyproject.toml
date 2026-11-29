@@ -3,6 +3,8 @@ name = "taccuino"
 version = "0.1.0"
 description = "Always-on meeting recorder: local transcription (Parakeet on CPU or Whisper on Intel GPU/NPU), notes by Claude Code"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
   "openvino-genai==2026.4.1.0",
   "huggingface_hub>=0.25",
@@ -16,7 +18,7 @@ dependencies = [
 taccuino = "taccuino.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]  # PEP 639 license fields
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
