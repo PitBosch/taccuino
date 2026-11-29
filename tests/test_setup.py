@@ -1,4 +1,6 @@
 """`taccuino setup`: profile and model chosen for the machine; never touches what is already configured."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -62,6 +64,13 @@ class Setup(unittest.TestCase):
     def test_options_win(self):
         out = self.run_setup({"profile": "npu"}, profile="cpu", output_dir="Y")
         self.assertEqual((out["profile"], out["output_dir"]), ("cpu", "Y"))
+
+    def test_ends_with_the_consent_reminder(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.run_setup({"profile": "parakeet"})
+        self.assertTrue(out.getvalue().rstrip().endswith(setup_wizard.CONSENT_REMINDER.rstrip()))
+        self.assertIn("consent", setup_wizard.CONSENT_REMINDER)
 
 
 if __name__ == "__main__":

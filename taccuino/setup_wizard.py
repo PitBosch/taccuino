@@ -109,6 +109,12 @@ def doctor() -> int:
     return bad
 
 
+CONSENT_REMINDER = (
+    "Reminder: Taccuino records the other participants too: tell them and follow local law (consent, GDPR) and your\n"
+    "employer's rules. Audio stays on this PC; transcript text goes to Anthropic via Claude Code. See README.md."
+)
+
+
 def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str = "", download: bool = False,
           service: bool = False, with_diarization: bool = False) -> None:
     from .vocab import find_vault
@@ -177,3 +183,4 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     if service:
         platforms.install_service()
     print(f"\nData in {DATA_DIR}. Final check: taccuino doctor")
+    print(CONSENT_REMINDER)
