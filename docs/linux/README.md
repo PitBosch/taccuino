@@ -26,9 +26,9 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 journalctl --user -u taccuino -f                # log
 ```
 
-Requirements: PipeWire with pipewire-pulse, ffmpeg, an authenticated Claude Code (`claude` in the PATH), a CPU with
-AVX2 (AVX512 is faster). For Whisper on the GPU instead (`setup --profile xe`): the Intel GPU drivers (if
-`taccuino devices` does not see it: `sudo usermod -aG render $USER` and log in again). For the NPU:
+Requirements: see [Requirements](../../README.md#requirements) (in short: PipeWire with pipewire-pulse, ffmpeg, a
+logged-in Claude Code, a CPU with AVX2). For Whisper on the GPU instead (`setup --profile xe`): the Intel GPU drivers
+(if `taccuino devices` does not see it: `sudo usermod -aG render $USER` and log in again). For the NPU:
 [intel/linux-npu-driver](https://github.com/intel/linux-npu-driver) and OpenVINO ≥ 2026.4.
 
 ## Try it
