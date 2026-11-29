@@ -1,4 +1,5 @@
-"""Transcription (Whisper on OpenVINO GenAI, or Parakeet on whisper.cpp on the CPU) and diarization (sherpa-onnx, CPU)."""
+"""Transcription (Whisper on OpenVINO GenAI, or Parakeet / Whisper on whisper.cpp on the CPU) and diarization
+(sherpa-onnx, CPU)."""
 from __future__ import annotations
 
 import gc
@@ -11,14 +12,17 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .config import EMBEDDING_URL, MODELS_DIR, SEGMENTATION_URL, is_parakeet, model_path
+import os
+
+from .config import EMBEDDING_URL, MODELS_DIR, SEGMENTATION_URL, is_native, is_parakeet, is_whisper_cpp, model_path
 
 PARAKEET_URL = "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-{name}.bin"
+WHISPER_CPP_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{name}.bin"
 
 
 def ensure_whisper(repo_id: str) -> str:
-    if is_parakeet(repo_id):
-        return ensure_parakeet(repo_id)
+    if is_native(repo_id):
+        return ensure_ggml(repo_id)
     p = model_path(repo_id)
     marker = p / ".taccuino-complete"
     if not marker.exists():
@@ -30,8 +34,9 @@ def ensure_whisper(repo_id: str) -> str:
     return str(p)
 
 
-def ensure_parakeet(repo_id: str) -> str:
-    """Parakeet model in ggml format (a single file); its folder has the same marker as the Whisper models."""
+def ensure_ggml(repo_id: str) -> str:
+    """Model in ggml format for the native library (a single file); its folder has the same marker as the
+    OpenVINO models."""
     p = model_path(repo_id)
     f = p / "model.bin"
     marker = p / ".taccuino-complete"
@@ -39,16 +44,21 @@ def ensure_parakeet(repo_id: str) -> str:
         p.mkdir(parents=True, exist_ok=True)
         print(f"[taccuino] downloading {repo_id} …", flush=True)
         tmp = f.with_suffix(".part")
-        urllib.request.urlretrieve(PARAKEET_URL.format(name=repo_id.split("/")[-1]), tmp)
+        name = repo_id.split("/")[-1]
+        url = PARAKEET_URL.format(name=name) if is_parakeet(repo_id) else \
+            WHISPER_CPP_URL.format(name=name.removeprefix("whisper-"))
+        urllib.request.urlretrieve(url, tmp)
         tmp.replace(f)
         marker.touch()
     return str(f)
 
 
 def make_asr(repo_id: str, device: str, language: str | None = None, vocabulary: str = "", quiet: bool = False):
-    """The right engine for the configured model: Parakeet (whisper.cpp) or Whisper/Qwen3 (OpenVINO)."""
+    """The right engine for the configured model: Parakeet or Whisper on whisper.cpp, or Whisper (OpenVINO)."""
     if is_parakeet(repo_id):
         return ParakeetASR(repo_id, device, language, vocabulary, quiet)
+    if is_whisper_cpp(repo_id):
+        return WhisperCppASR(repo_id, device, language, vocabulary, quiet)
     return ASR(repo_id, device, language, vocabulary, quiet)
 
 
@@ -169,7 +179,7 @@ class ParakeetASR:
                  quiet: bool = False, threads: int = 4):
         from . import native
         t = time.time()
-        self.path = ensure_parakeet(repo_id)
+        self.path = ensure_ggml(repo_id)
         self.device, self.language, self.vocabulary = "CPU", language, vocabulary
         if device != "CPU":
             raise RuntimeError(f"Parakeet runs on the CPU only (configured: {device})")
@@ -200,6 +210,57 @@ class ParakeetASR:
     def close(self) -> None:
         if getattr(self, "h", None):
             self.lib.tq_close(self.h)
+            self.h = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _cpu_threads() -> int:
+    """Physical cores, roughly: with hyper-threading more threads than cores make whisper.cpp slower."""
+    return max(1, min(8, (os.cpu_count() or 4) // 2))
+
+
+class WhisperCppASR:
+    """Whisper (ggml, e.g. large-v3-turbo q8_0) on whisper.cpp on the CPU, with the encoder weights read from disk
+    layer by layer (~500 MB of RAM instead of ~1.1 GB). Accurate, but every call encodes a 30 s window: on a laptop
+    CPU it takes tens of seconds per sentence. Same interface as `ASR`."""
+
+    def __init__(self, repo_id: str, device: str = "CPU", language: str | None = None, vocabulary: str = "",
+                 quiet: bool = False, threads: int = 0):
+        from . import native
+        t = time.time()
+        if device != "CPU":
+            raise RuntimeError(f"Whisper on whisper.cpp runs on the CPU only (configured: {device})")
+        self.path = ensure_ggml(repo_id)
+        self.device, self.language, self.vocabulary = "CPU", language, vocabulary
+        self.lib = native.load()
+        self.h = self.lib.tw_open(self.path.encode("utf-8"), threads or _cpu_threads(), 1)
+        if not self.h:
+            raise RuntimeError(f"Whisper: cannot load {self.path}")
+        if not quiet:
+            print(f"[taccuino] {repo_id.split('/')[-1]} on CPU ready in {time.time() - t:.1f}s", flush=True)
+
+    def transcribe(self, audio: np.ndarray) -> str:
+        import ctypes
+        x = np.ascontiguousarray(audio, dtype=np.float32)
+        if x.size < 1600:  # less than 0.1 s
+            return ""
+        lang = (self.language or "").encode("utf-8")
+        # no initial prompt: with the vocabulary as prompt Whisper skipped the first sentence of a real clip;
+        # the vocabulary is used by Haiku when it reviews the text, as with Parakeet
+        r = self.lib.tw_transcribe(self.h, x.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), int(x.size), lang, b"")
+        if r is None:
+            raise RuntimeError("Whisper: transcription failed")
+        text = r.decode("utf-8", "replace").strip()
+        return "" if _HALLU.match(text) else text
+
+    def close(self) -> None:
+        if getattr(self, "h", None):
+            self.lib.tw_close(self.h)
             self.h = None
 
     def __del__(self):
