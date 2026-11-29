@@ -1,9 +1,9 @@
-"""Finestrina "sottotitoli" sempre in primo piano: trascrizione live + riga comandi (Tkinter, zero dipendenze).
+"""Small always-on-top "captions" window: live transcript + command line (Tkinter, zero dependencies).
 
-  taccuino sottotitoli
+  taccuino captions
 
-Stessi comandi della console (r 5, t, n testo, start, stop, domande libere). Si appoggia agli stessi file
-della riunione: se è aperta anche la console, una sola delle due trascrive e l'altra legge.
+Same commands as the console (r 5, t, n text, start, stop, free questions). It uses the same meeting
+files: if the console is open too, only one of the two transcribes and the other reads.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-BG, FG, DIMC, IO, CALL, ANS, RED = "#1b1b1f", "#e8e8ea", "#8a8a93", "#f2c66d", "#6cc4e0", "#cfe8cf", "#ff6b6b"
+BG, FG, DIMC, ME, CALL, ANS, RED = "#1b1b1f", "#e8e8ea", "#8a8a93", "#f2c66d", "#6cc4e0", "#cfe8cf", "#ff6b6b"
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -36,11 +36,11 @@ class Captions:
         from .console import Console
         from .pipeline import fmt_ts
         self.tk, self.fmt_ts = tk, fmt_ts
-        self.con = Console()            # riusa comandi, stato e logica Claude della console
+        self.con = Console()            # reuses the console's commands, state and Claude logic
         self.q: queue.Queue = queue.Queue()
         self.lt = None
-        self.shown: set[int] = set()        # righe già a schermo
-        self.fixed_shown: set[int] = set()  # righe già a schermo nella versione corretta
+        self.shown: set[int] = set()        # lines already on screen
+        self.fixed_shown: set[int] = set()  # lines already on screen in their corrected version
         self.draft = ""
         self.stop = threading.Event()
 
@@ -60,10 +60,10 @@ class Captions:
                             font=("TkDefaultFont", 11), insertbackground=FG, cursor="arrow")
         self.text.pack(fill="both", expand=True)
         self.text.tag_configure("ts", foreground=DIMC, font=("TkFixedFont", 9))
-        self.text.tag_configure("Io", foreground=IO)
+        self.text.tag_configure("Me", foreground=ME)
         self.text.tag_configure("Call", foreground=CALL)
         self.text.tag_configure("draft", foreground=DIMC, font=("TkDefaultFont", 11, "italic"))
-        self.text.tag_configure("raw", foreground="#b9b9c0")  # in attesa della correzione di Haiku
+        self.text.tag_configure("raw", foreground="#b9b9c0")  # waiting for Haiku's correction
         self.text.tag_configure("answer", foreground=ANS, lmargin1=12, lmargin2=12)
         self.text.tag_configure("info", foreground=DIMC)
         self.text.tag_configure("cmd", foreground=DIMC)
@@ -74,7 +74,7 @@ class Captions:
         self.entry = tk.Entry(r, bg="#26262c", fg=FG, insertbackground=FG, bd=0, highlightthickness=1,
                               highlightbackground="#3a3a42", highlightcolor="#6b6bff", font=("TkDefaultFont", 11))
         self.entry.pack(fill="x", padx=8, pady=8, ipady=4)
-        self.hint = "r riassumi 5 min · t trascrizione · n nota · oppure chiedi qualcosa"
+        self.hint = "r recap 5 min · t transcript · n note · or ask something"
         self._placeholder(True)
         self.entry.bind("<FocusIn>", lambda _: self._placeholder(False))
         self.entry.bind("<FocusOut>", lambda _: self._placeholder(not self.entry.get()))
@@ -101,7 +101,7 @@ class Captions:
         if self.draft:
             t.insert("end", "… " + self.draft, "draft")
         t.configure(state="disabled")
-        t.see("end")  # sempre sull'ultima riga
+        t.see("end")  # always on the last line
 
     def _fix(self, i: int, text: str):
         t = self.text
@@ -110,7 +110,7 @@ class Captions:
         if not r:
             return
         t.configure(state="normal")
-        if not text:  # allucinazione scartata da Haiku
+        if not text:  # hallucination dropped by Haiku
             t.delete(r[0], r[1])
         elif (rt := t.tag_ranges(T)):
             t.delete(rt[0], rt[1])
@@ -128,35 +128,37 @@ class Captions:
         if not line or line == self.hint:
             return
         self.entry.delete(0, "end")
-        if line.lower() in ("q", "esci"):
+        from .console import QUIT_CMDS
+        if line.lower() in QUIT_CMDS:
             return self.close()
         self._append([(f"› {line}\n", "cmd")])
         self.q.put(("info", "…"))
 
         def run():
-            self.con.live = self.lt or self.con.live  # stesso modello e stessi file del thread live
+            self.con.live = self.lt or self.con.live  # same model and same files as the live thread
             with contextlib.redirect_stdout(_QueueWriter(self.q)):
                 try:
                     self.con.handle(line)
                 except SystemExit as e:
                     print(str(e))
                 except Exception as e:  # noqa: BLE001
-                    print(f"errore: {e}")
+                    print(f"error: {e}")
         threading.Thread(target=run, daemon=True).start()
 
     def _pump(self):
-        """Gira nel thread Tk: applica gli aggiornamenti arrivati dai thread di lavoro."""
+        """Runs in the Tk thread: applies the updates that arrived from the worker threads."""
+        from .live import is_me
         try:
             while True:
                 kind, val = self.q.get_nowait()
-                if kind == "line":  # frase appena fissata: subito a schermo (grezza o già corretta)
+                if kind == "line":  # sentence just committed: on screen right away (raw or already corrected)
                     i, l, ok = val
                     if l.text:
                         L, T = f"L{i}", f"T{i}"
-                        tag = "Io" if l.speaker == "Io" else "Call"  # voci e nomi della call: stesso colore
+                        tag = "Me" if is_me(l.speaker) else "Call"  # call voices and names: same colour
                         self._append([(self.fmt_ts(l.start) + " ", ("ts", L)), (l.speaker, (tag, L)),
                                       ("  ", L), (l.text, (T, L) if ok else (T, L, "raw")), ("\n", L)])
-                elif kind == "fix":  # Haiku ha corretto la frase: sostituisci sul posto
+                elif kind == "fix":  # Haiku corrected the sentence: replace it in place
                     i, text = val
                     self._fix(i, text)
                 elif kind == "draft":
@@ -164,8 +166,8 @@ class Captions:
                 elif kind == "status":
                     self.status.configure(text=val[0], fg=val[1])
                 elif kind == "answer":
-                    if val.strip() == "… Claude sta pensando":
-                        val = "Claude (Haiku) sta pensando…"
+                    if val.strip() == "… Claude is thinking":
+                        val = "Claude (Haiku) is thinking…"
                         self._append([(val + "\n", "info")])
                     else:
                         self._append([(val + "\n", "answer")])
@@ -176,16 +178,16 @@ class Captions:
         if not self.stop.is_set():
             self.root.after(120, self._pump)
 
-    # ---------- lavoro in background ----------
+    # ---------- background work ----------
     def _status(self, st):
         if not st:
-            return "✕ daemon spento  (taccuino install-service)", RED
+            return "✕ daemon off  (taccuino install-service)", RED
         if st["recording"]:
             el = int(time.time() - st["since"])
-            apps = ", ".join(a.replace(" input", "") for a in st.get("apps", [])) or "manuale"
+            apps = ", ".join(a.replace(" input", "") for a in st.get("apps", [])) or "manual"
             return f"● REC {el // 60:02d}:{el % 60:02d} · {apps} · Haiku", RED
-        extra = " · ⟳ elaborazione" if st.get("processing") else ""
-        return f"○ in ascolto, nessuna riunione{extra}", DIMC
+        extra = " · ⟳ processing" if st.get("processing") else ""
+        return f"○ listening, no meeting{extra}", DIMC
 
     def _work(self):
         from .live import Cleaner, LiveTranscript
@@ -206,21 +208,21 @@ class Captions:
                 self.lt = LiveTranscript(mdir, self.con.s)
                 self.lt.asr = asr
                 self.shown, self.fixed_shown = set(), set()
-                self.q.put(("answer", f"— nuova registrazione {mdir.name} —"))
+                self.q.put(("answer", f"— new recording {mdir.name} —"))
             lt = self.lt
             lt.watch()
             try:
                 with self.con.lock:
                     _, draft, trailing = lt.step()
             except Exception as e:  # noqa: BLE001
-                self.q.put(("answer", f"trascrizione live: {e}"))
+                self.q.put(("answer", f"live transcription: {e}"))
                 self.stop.wait(5)
                 continue
             if trailing < 0.3:
                 last_speech = time.time()
             from .pipeline import Line
             lines, fixed, names = lt.lines(), lt.cleaned(), lt.names()
-            if not self.shown and not self.fixed_shown:  # all'apertura mostra solo le ultime righe
+            if not self.shown and not self.fixed_shown:  # on opening show only the last lines
                 self.shown.update(range(max(0, len(lines) - 20)))
                 self.fixed_shown.update(i for i in fixed if i in self.shown)
             for i, l in enumerate(lines):
@@ -259,7 +261,7 @@ def run():
     try:
         import tkinter  # noqa: F401
     except ImportError:
-        raise SystemExit("Manca Tkinter: sudo apt install python3-tk")
+        raise SystemExit("Tkinter is missing: sudo apt install python3-tk")
     Captions().run()
 
 

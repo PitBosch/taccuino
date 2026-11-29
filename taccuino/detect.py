@@ -1,7 +1,7 @@
-"""Rileva quando un'app (Meet, Teams, Zoom, Slack…) sta usando il microfono.
+"""Detects when an app (Meet, Teams, Zoom, Slack…) is using the microphone.
 
-L'implementazione dipende dal sistema operativo (`taccuino/platforms/`): PipeWire su Linux,
-registro "privacy microfono" su Windows.
+The implementation depends on the OS (`taccuino/platforms/`): PipeWire on Linux,
+the "microphone privacy" registry on Windows.
 """
 from __future__ import annotations
 

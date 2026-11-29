@@ -1,4 +1,4 @@
-"""Windows: lock di file, percorsi, RAM."""
+"""Windows: file locks, paths, RAM."""
 from __future__ import annotations
 
 import ctypes
@@ -7,18 +7,18 @@ import subprocess
 from pathlib import Path
 
 IS_WIN = True
-# Il daemon gira con pythonw (senza console): senza questo flag ogni ffmpeg/claude aprirebbe per un attimo
-# una finestra nera.
+# The daemon runs under pythonw (no console): without this flag every ffmpeg/claude call would briefly
+# open a black window.
 NO_WINDOW: dict = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
 claude_exe_name = "claude.exe"
 ffmpeg_hint = "winget install Gyan.FFmpeg"
-native_lib_name = "taccuino-asr.dll"  # libreria Parakeet compilata da `taccuino parakeet-build`
+native_lib_name = "taccuino-asr.dll"  # Parakeet library built by `taccuino parakeet-build`
 build_hint = ("winget install Git.Git Kitware.CMake Microsoft.VisualStudio.2022.BuildTools "
-              "(con il carico di lavoro \"Sviluppo di applicazioni desktop con C++\")")
+              "(with the \"Desktop development with C++\" workload)")
 
 
 def try_lock(f) -> bool:
-    """Lock esclusivo NON bloccante su un file aperto in scrittura. False se lo tiene un altro processo."""
+    """NON-blocking exclusive lock on a file open for writing. False if another process holds it."""
     import msvcrt
     try:
         f.seek(0)
@@ -29,7 +29,7 @@ def try_lock(f) -> bool:
 
 
 def command(exe: str, *args: str) -> list[str]:
-    """Un .cmd/.bat (es. claude.cmd installato da npm) va lanciato tramite cmd.exe."""
+    """A .cmd/.bat (e.g. claude.cmd installed by npm) must be launched through cmd.exe."""
     if exe.lower().endswith((".cmd", ".bat")):
         return ["cmd.exe", "/c", exe, *args]
     return [exe, *args]
@@ -40,7 +40,7 @@ def data_dir() -> Path:
 
 
 def documents_roots() -> list[Path]:
-    """Documenti è spesso spostato su OneDrive: va cercato prima lì."""
+    """Documents is often redirected to OneDrive: look there first."""
     roots = [Path.home()]
     if os.environ.get("OneDrive"):
         roots.insert(0, Path(os.environ["OneDrive"]))

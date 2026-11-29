@@ -1,10 +1,10 @@
-"""Diagnosi e configurazione guidata, uguali su Linux e Windows.
+"""Diagnostics and guided configuration, identical on Linux and Windows.
 
-  taccuino doctor                    controlla tutto in sola lettura (OpenVINO, RAM, ffmpeg, Claude, modelli, audio…)
-  taccuino setup [opzioni]           propone profilo e modello in base alla macchina e scrive la configurazione
+  taccuino doctor                    checks everything read-only (ASR engine, RAM, ffmpeg, Claude, models, audio…)
+  taccuino setup [options]           proposes profile and model for this machine and writes the configuration
 
-`setup` non cambia nulla che hai già impostato, salvo quello che chiedi con le opzioni. Senza terminale
-(es. lanciato da Claude Code) serve `--yes`.
+`setup` changes nothing you already set, except what you ask for with the options. Without a terminal
+(e.g. launched by Claude Code) `--yes` is required.
 """
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from . import platforms
 from .config import (ASR_MODELS, ASR_PROFILES, CONFIG_PATH, DATA_DIR, is_parakeet, load_settings, model_path,
                      save_settings)
 
-# Soglie euristiche, NON misurate: il solo dato misurato è turbo-int8 ≈ 1-2 GB di RAM residenti con Whisper caricato.
-# Verifica con `python scripts/bench_asr.py` prima di fidarti di un modello più piccolo.
+# Heuristic thresholds for Whisper, NOT measured: the only measured figure is turbo-int8 ≈ 1-2 GB of resident RAM.
+# Check with `python scripts/bench_asr.py` before trusting a smaller model.
 RAM_FOR_TURBO_INT8 = 12.0
 RAM_FOR_TURBO_INT4 = 8.0
 
@@ -33,15 +33,23 @@ def ov_devices() -> list[str]:
 
 
 def recommend(ram_gb: float, devices: list[str]) -> tuple[str, str, str]:
-    """(profilo, chiave del modello, motivo). L'NPU non è mai scelta da sola: è instabile nelle call lunghe
-    (ZE_RESULT_ERROR_DEVICE_LOST visto 2 volte su Core Ultra 7 155H, causa non confermata); si sceglie con --profile npu."""
+    """(profile, model key, reason). Parakeet is the default: it needs only the CPU and ~230 MB of RAM.
+
+    `recommend_whisper` is the choice for `--profile xe|cpu`. The NPU is never picked automatically: it is unstable
+    in long calls (ZE_RESULT_ERROR_DEVICE_LOST seen twice on a Core Ultra 7 155H, cause not confirmed)."""
+    return ("parakeet", "parakeet-q4",
+            f"Parakeet on the CPU: ~230 MB of RAM and ~0.5 s per sentence ({ram_gb:.0f} GB of RAM on this machine)")
+
+
+def recommend_whisper(ram_gb: float, devices: list[str]) -> tuple[str, str, str]:
+    """(profile, model key, reason) when Whisper is wanted instead of Parakeet."""
     if not any(d.startswith("GPU") for d in devices):
-        return "cpu", "small-int8", "nessuna GPU Intel trovata: si usa la CPU con un modello piccolo"
+        return "cpu", "small-int8", "no Intel GPU found: the CPU with a small model"
     if ram_gb >= RAM_FOR_TURBO_INT8:
-        return "xe", "turbo-int8", f"GPU trovata e {ram_gb:.0f} GB di RAM: modello più preciso"
+        return "xe", "turbo-int8", f"GPU found and {ram_gb:.0f} GB of RAM: most accurate model"
     if ram_gb >= RAM_FOR_TURBO_INT4:
-        return "xe", "turbo-int4", f"GPU trovata e solo {ram_gb:.0f} GB di RAM: versione int4 (da verificare con il benchmark)"
-    return "xe", "small-int8", f"GPU trovata e solo {ram_gb:.0f} GB di RAM: modello piccolo"
+        return "xe", "turbo-int4", f"GPU found and only {ram_gb:.0f} GB of RAM: int4 version (to be checked with the benchmark)"
+    return "xe", "small-int8", f"GPU found and only {ram_gb:.0f} GB of RAM: small model"
 
 
 def _claude_ok(claude_bin: str) -> str:
@@ -55,7 +63,7 @@ def _claude_ok(claude_bin: str) -> str:
 
 
 def doctor() -> int:
-    """Stampa lo stato di ogni requisito; restituisce il numero di problemi bloccanti."""
+    """Prints the state of every requirement; returns the number of blocking problems."""
     from .vocab import find_vault
     s = load_settings()
     bad = 0
@@ -66,34 +74,36 @@ def doctor() -> int:
         print(f"{'✓' if ok else ('✗' if ok is False else '·')} {what}" + (f": {detail}" if detail else ""))
 
     line(sys.version_info >= (3, 10), "Python ≥ 3.10", sys.version.split()[0])
-    line(True, "sistema", "Windows" if platforms.IS_WIN else "Linux")
+    line(True, "system", "Windows" if platforms.IS_WIN else "Linux")
+    model, device = s.asr
     devs = ov_devices()
-    line(bool(devs), "OpenVINO", ", ".join(devs) or "non importabile (pip install -e .)")
+    # OpenVINO is required only by Whisper; with Parakeet it is just informative
+    line(bool(devs) or (None if is_parakeet(model) else False), "OpenVINO",
+         ", ".join(devs) or "cannot be imported (pip install -e .)")
     ram = platforms.total_ram_gb()
     line(ram > 0 or None, "RAM", f"{ram:.1f} GB")
     for exe in ("ffmpeg", "ffprobe"):
-        line(bool(shutil.which(exe)), exe, shutil.which(exe) or platforms.ffmpeg_hint or "da installare")
+        line(bool(shutil.which(exe)), exe, shutil.which(exe) or platforms.ffmpeg_hint or "to be installed")
     ver = _claude_ok(s.claude_bin)
-    line(bool(ver), "Claude Code (note, titoli, cartelle)", ver or f"non trovato ({s.claude_bin})")
-    model, device = s.asr
+    line(bool(ver), "Claude Code (notes, titles, folders)", ver or f"not found ({s.claude_bin})")
     have = (model_path(model) / ".taccuino-complete").exists()
-    line(have, f"modello {model.split('/')[-1]} su {device}", "scaricato" if have else "da scaricare: taccuino download")
+    line(have, f"model {model.split('/')[-1]} on {device}", "downloaded" if have else "to download: taccuino download")
     if is_parakeet(model):
         from .native import lib_path
         lp = lib_path()
-        line(lp.exists(), "libreria Parakeet (whisper.cpp)", str(lp) if lp.exists() else
-             f"da compilare: taccuino parakeet-build (serve {platforms.build_hint})")
+        line(lp.exists(), "Parakeet library (whisper.cpp)", str(lp) if lp.exists() else
+             f"to build: taccuino parakeet-build (needs {platforms.build_hint})")
     if device != "CPU" and devs:
-        line(any(d.startswith(device) for d in devs), f"dispositivo {device} presente")
+        line(any(d.startswith(device) for d in devs), f"device {device} present")
     out = Path(s.output_dir).expanduser()
-    line(out.is_dir() or None, "cartella delle note", f"{out}{'' if out.is_dir() else ' (verrà creata)'}")
+    line(out.is_dir() or None, "notes folder", f"{out}{'' if out.is_dir() else ' (will be created)'}")
     vault = find_vault(s)
-    line(None, "vault Obsidian per il vocabolario", str(vault) if vault else "non trovato (facoltativo)")
+    line(None, "Obsidian vault for the vocabulary", str(vault) if vault else "not found (optional)")
     if platforms.IS_WIN and not sys.flags.utf8_mode:
-        line(None, "PYTHONUTF8", "non attivo in questa shell: `setx PYTHONUTF8 1` e riapri il terminale")
+        line(None, "PYTHONUTF8", "not set in this shell: `setx PYTHONUTF8 1` and reopen the terminal")
     from .cli import _state
     st = _state()
-    line(None, "daemon", "attivo" if st else "non attivo (taccuino install-service)")
+    line(None, "daemon", "running" if st else "not running (taccuino install-service)")
     print()
     print(platforms.list_audio_devices().strip()[:1500])
     return bad
@@ -106,12 +116,19 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     raw = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
     devs, ram = ov_devices(), platforms.total_ram_gb()
     rec_profile, rec_model, why = recommend(ram, devs)
+    if profile and profile != "parakeet" and not model:  # Whisper asked for: pick the model for this machine
+        if profile in ("xe", "cpu"):
+            _, rec_model, why = recommend_whisper(ram, devs)
+            rec_profile = profile
+        else:
+            rec_model = ASR_PROFILES.get(profile, ("",))[0]
+        rec_model = rec_model if rec_model in ASR_MODELS else None
     new_profile = profile or (None if "profile" in raw else rec_profile)
-    new_model_key = model or (None if "asr_model" in raw or "profile" in raw else rec_model)
+    new_model_key = model or (None if "asr_model" in raw or ("profile" in raw and not profile) else rec_model)
     if model and model not in ASR_MODELS:
-        sys.exit(f"Modello sconosciuto {model!r}. Disponibili: {', '.join(ASR_MODELS)}")
+        sys.exit(f"Unknown model {model!r}. Available: {', '.join(ASR_MODELS)}")
     if new_profile and new_profile not in ASR_PROFILES:
-        sys.exit(f"Profilo sconosciuto {new_profile!r}. Disponibili: {', '.join(ASR_PROFILES)}")
+        sys.exit(f"Unknown profile {new_profile!r}. Available: {', '.join(ASR_PROFILES)}")
 
     changes: dict = {}
     if new_profile:
@@ -124,35 +141,39 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
         changes["output_dir"] = output_dir
     vault = find_vault(s)
     if vault and "vault_path" not in raw:
-        changes["vault_path"] = str(vault)  # solo per il vocabolario; le note vanno dove dici tu (--output-dir)
+        changes["vault_path"] = str(vault)  # only for the vocabulary; notes go where you say (--output-dir)
 
-    print(f"Macchina: {'Windows' if platforms.IS_WIN else 'Linux'}, {ram:.1f} GB di RAM, dispositivi OpenVINO: "
-          f"{', '.join(devs) or 'nessuno'}")
-    print(f"Scelta consigliata: profilo {rec_profile}, modello {rec_model} — {why}")
-    print("Modifiche alla configurazione:" if changes else "Nessuna modifica alla configurazione.")
+    print(f"Machine: {'Windows' if platforms.IS_WIN else 'Linux'}, {ram:.1f} GB of RAM, OpenVINO devices: "
+          f"{', '.join(devs) or 'none'}")
+    print(f"Recommended: profile {rec_profile}, model {rec_model} — {why}")
+    print("Configuration changes:" if changes else "No configuration changes.")
     for k, v in changes.items():
         print(f"  {k} = {v!r}")
     if changes and not yes:
         try:
-            answer = input("Applico? [S/n] ") if sys.stdin.isatty() else None
-        except EOFError:  # su Windows NUL risulta "tty" ma non si può leggere
+            answer = input("Apply? [Y/n] ") if sys.stdin.isatty() else None
+        except EOFError:  # on Windows NUL looks like a "tty" but cannot be read
             answer = None
         if answer is None:
-            sys.exit("\nSenza terminale serve --yes per applicare.")
+            sys.exit("\nWithout a terminal --yes is required to apply.")
         if answer.strip().lower() in ("n", "no"):
-            sys.exit("Annullato.")
+            sys.exit("Cancelled.")
     if changes:
         for k, v in changes.items():
             setattr(s, k, v)
         save_settings(s)
-        print(f"Configurazione salvata in {CONFIG_PATH}")
+        print(f"Configuration saved in {CONFIG_PATH}")
 
     s = load_settings()
     if download:
         from .engines import ensure_diarization_models, ensure_whisper
+        if is_parakeet(s.asr[0]):
+            from .native import build, lib_path
+            if not lib_path().exists():
+                build()
         print(ensure_whisper(s.asr[0]))
         if with_diarization:
             print(*ensure_diarization_models(), sep="\n")
     if service:
         platforms.install_service()
-    print(f"\nDati in {DATA_DIR}. Controllo finale: taccuino doctor")
+    print(f"\nData in {DATA_DIR}. Final check: taccuino doctor")

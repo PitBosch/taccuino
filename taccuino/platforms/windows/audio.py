@@ -1,10 +1,10 @@
-"""Cattura audio su Windows (WASAPI), solo registrazione.
+"""Audio capture on Windows (WASAPI), recording only.
 
-Due thread leggono microfono e audio di sistema (loopback dell'uscita predefinita) con `soundcard`;
-un terzo thread li allinea all'orologio, li interlaccia e li passa a ffmpeg, che scrive lo stesso
-FLAC stereo 16 kHz di Linux: canale L = microfono, canale R = audio di sistema.
-Allineare all'orologio serve perché il loopback WASAPI non manda nulla quando non suona niente:
-il canale mancante viene riempito di silenzio.
+Two threads read the microphone and system audio (loopback of the default output) with `soundcard`;
+a third thread aligns them to the clock, interleaves them and pipes them to ffmpeg, which writes the same
+16 kHz stereo FLAC as on Linux: L channel = microphone, R channel = system audio.
+Clock alignment is needed because WASAPI loopback sends nothing while nothing is playing:
+the missing channel is filled with silence.
 """
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ import numpy as np
 from .system import NO_WINDOW
 
 SR = 16000
-CAPTURE_SR = 48000            # formato di mix tipico di Windows; si riduce a 16 kHz mediando 3 campioni
+CAPTURE_SR = 48000            # typical Windows mix format; reduced to 16 kHz by averaging 3 samples
 BLOCK = CAPTURE_SR // 10      # 100 ms
-MAX_LAG = SR // 2             # oltre 0,5 s di arretrato su un canale si scarta il vecchio (deriva dei clock)
+MAX_LAG = SR // 2             # beyond 0.5 s of backlog on a channel the oldest audio is dropped (clock drift)
 
 
 def _open_devices(mic: str, system: str):
@@ -34,7 +34,7 @@ def _open_devices(mic: str, system: str):
 
 
 class Recorder:
-    """Stessa interfaccia del Recorder Linux: start / stop / alive / pid."""
+    """Same interface as the Linux Recorder: start / stop / alive / pid."""
 
     def __init__(self, mic: str, system: str, out: Path):
         self.mic, self.system, self.out = mic, system, out
@@ -47,11 +47,11 @@ class Recorder:
 
     @property
     def pid(self) -> int | None:
-        # è questo processo (python) ad aprire il microfono, non ffmpeg
+        # this process (python) opens the microphone, not ffmpeg
         return os.getpid()
 
     def _capture(self, dev, idx: int, channels: int):
-        # Ogni ~5 s ricontrolla il device predefinito (cuffie collegate/Teams che cambia uscita): se cambia, riapre.
+        # Every ~5 s re-check the default device (headphones plugged in, Teams switching output): reopen if it changed.
         try:
             while not self._stop.is_set():
                 with dev.recorder(samplerate=CAPTURE_SR, channels=channels, blocksize=BLOCK) as rec:
@@ -75,14 +75,14 @@ class Recorder:
                         with self._lock:
                             self._bufs[idx].append(x)
         except Exception as e:  # noqa: BLE001
-            self.error = f"cattura {'microfono' if idx == 0 else 'sistema'}: {e}"
+            self.error = f"{'microphone' if idx == 0 else 'system'} capture: {e}"
             self._stop.set()
 
     def _take(self, idx: int, n: int) -> np.ndarray:
         with self._lock:
             buf = self._bufs[idx]
             have = sum(len(b) for b in buf)
-            while have - n > MAX_LAG and buf:  # troppo arretrato: scarta il più vecchio
+            while have - n > MAX_LAG and buf:  # too far behind: drop the oldest
                 have -= len(buf.popleft())
             out, got = [], 0
             while buf and got < n:
@@ -135,7 +135,7 @@ class Recorder:
         for t in self._threads:
             t.join(timeout=3)
         try:
-            self.proc.stdin.close()  # EOF: ffmpeg chiude il FLAC in modo pulito (niente SIGINT su Windows)
+            self.proc.stdin.close()  # EOF: ffmpeg closes the FLAC cleanly (no SIGINT on Windows)
         except OSError:
             pass
         try:
@@ -148,12 +148,12 @@ class Recorder:
 
 def list_devices() -> str:
     import soundcard as sc
-    rows = ["Microfoni:"]
+    rows = ["Microphones:"]
     dm, ds = sc.default_microphone(), sc.default_speaker()
     for m in sc.all_microphones():
         rows.append(f"  {'*' if m.name == dm.name else ' '} {m.name}")
-    rows.append("Uscite (l'audio di sistema si registra dal loopback di quella predefinita):")
+    rows.append("Outputs (system audio is recorded from the loopback of the default one):")
     for s in sc.all_speakers():
         rows.append(f"  {'*' if s.name == ds.name else ' '} {s.name}")
-    rows.append("(* = predefinito; per cambiarli: taccuino config mic_source \"nome\" / system_source \"nome\")")
+    rows.append("(* = default; to change them: taccuino config mic_source \"name\" / system_source \"name\")")
     return "\n".join(rows)

@@ -1,69 +1,75 @@
-# Taccuino su Windows
+# Taccuino on Windows
 
-Testato su Windows 11 con Intel Core Ultra 7 155H (Arc iGPU + NPU), 15,5 GB di RAM: servizio all'accesso, cattura
-microfono + audio di sistema, trascrizione live su GPU, note e titoli con Haiku, scelta della cartella.
+Tested with Whisper on Windows 11 with an Intel Core Ultra 7 155H (Arc iGPU + NPU), 15.5 GB of RAM: service at login,
+microphone + system audio capture, live transcription on the GPU, notes and titles with Haiku, folder choice.
+**Parakeet (now the default) has not been tried on Windows yet**: the code builds the library with Visual Studio
+(see below), but that build has never been run on Windows.
 
-## Come funziona qui
+## How it works here
 
-- **Audio**: microfono + loopback dell'uscita predefinita via WASAPI (libreria `soundcard`). Stesso FLAC di Linux:
-  L = microfono, R = audio di sistema. Se microfono o uscita predefiniti cambiano durante la call, la cattura li
-  riapre da sola entro ~5 s.
-- **Rilevamento riunioni**: dal registro "privacy microfono" (le app che vedi in Impostazioni → Privacy → Microfono
-  mentre lo usano: Teams, Chrome, Zoom…).
-- **Servizio**: attività dell'Utilità di pianificazione che avvia il daemon all'accesso, senza finestre. Funziona
-  anche senza amministratore (ripiega su `Register-ScheduledTask` per il solo utente).
-- **Dati**: `%LOCALAPPDATA%\taccuino` (modelli, riunioni, `config.json`, `daemon.log`). Note in `Documenti\Taccuino`
-  (anche se Documenti è su OneDrive).
+- **Audio**: microphone + loopback of the default output via WASAPI (`soundcard` library). Same FLAC as on Linux:
+  L = microphone, R = system audio. If the default microphone or output changes during the call, the capture reopens
+  them by itself within ~5 s.
+- **Meeting detection**: from the "microphone privacy" registry (the apps you see in Settings → Privacy → Microphone
+  while they use it: Teams, Chrome, Zoom…).
+- **Service**: a Task Scheduler task that starts the daemon at login, with no windows. It also works without
+  administrator rights (it falls back to `Register-ScheduledTask` for the current user only).
+- **Data**: `%LOCALAPPDATA%\taccuino` (models, meetings, `config.json`, `daemon.log`). Notes in `Documents\Taccuino`
+  (also when Documents is on OneDrive).
 
-Codice: `taccuino/platforms/windows/`.
+Code: `taccuino/platforms/windows/`.
 
-## Installazione (PowerShell)
+## Installation (PowerShell)
 
 ```powershell
-winget install Python.Python.3.12        # o da python.org, con "tcl/tk" (serve ai sottotitoli)
-winget install Gyan.FFmpeg               # ffmpeg nel PATH; riapri il terminale dopo
-setx PYTHONUTF8 1                        # una volta sola: file e note in UTF-8 (accenti!)
-# riapri il terminale, poi:
+winget install Python.Python.3.12        # or from python.org, with "tcl/tk" (needed by the captions)
+winget install Gyan.FFmpeg               # ffmpeg in the PATH; reopen the terminal afterwards
+winget install Git.Git Kitware.CMake     # to build the Parakeet library
+winget install Microsoft.VisualStudio.2022.BuildTools   # then add the "Desktop development with C++" workload
+setx PYTHONUTF8 1                        # once: files and notes in UTF-8 (accents!)
+# reopen the terminal, then:
 git clone https://github.com/PitBosch/taccuino; cd taccuino
 py -3.12 -m venv .venv
 .venv\Scripts\pip install -e .
-.venv\Scripts\taccuino doctor            # tutto ✓ tranne modello e daemon (si sistemano al passo dopo)
+.venv\Scripts\taccuino doctor            # all ✓ except model, library and daemon (fixed by the next step)
 .venv\Scripts\taccuino setup --download --service
 .venv\Scripts\taccuino status
 ```
 
-Requisiti: driver grafici Intel aggiornati (GPU), driver NPU Intel se vuoi l'NPU, Claude Code installato e
-autenticato (`claude -p "ciao"` deve rispondere).
+If the Parakeet build fails, Whisper on the GPU works as before: `.venv\Scripts\taccuino setup --profile xe --download`.
 
-Per avere `taccuino` da qualsiasi PowerShell, aggiungi al profilo (PowerShell 7: `$PROFILE`; Windows PowerShell 5.1 ha
-un profilo diverso, `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`):
+Requirements: an authenticated Claude Code (`claude -p "hello"` must answer); for Whisper, up-to-date Intel graphics
+drivers (GPU) and the Intel NPU driver if you want the NPU.
+
+To have `taccuino` in any PowerShell, add to the profile (PowerShell 7: `$PROFILE`; Windows PowerShell 5.1 has a
+different profile, `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`):
 
 ```powershell
-function taccuino { $env:PYTHONUTF8 = 1; & "C:\percorso\del\repo\.venv\Scripts\taccuino.exe" @args }
+function taccuino { $env:PYTHONUTF8 = 1; & "C:\path\to\the\repo\.venv\Scripts\taccuino.exe" @args }
 ```
 
-## Prova
+## Try it
 
-1. `taccuino start "prova"`, parla 1-2 minuti, `taccuino stop` → dopo qualche minuto la nota in `Documenti\Taccuino`.
-2. Apri una call Teams: entro ~5 s `taccuino status` deve dire "registrazione in corso (MSTeams)".
-3. Durante la call: `taccuino` (console) o `taccuino sottotitoli` (finestrina).
-4. Log: `%LOCALAPPDATA%\taccuino\daemon.log`. Fermare: `taccuino quit`. Togliere il servizio: `taccuino uninstall-service`.
+1. `taccuino start "test"`, speak for 1-2 minutes, `taccuino stop` → after a few minutes the note is in `Documents\Taccuino`.
+2. Open a Teams call: within ~5 s `taccuino status` must say "● recording … (MSTeams)".
+3. During the call: `taccuino` (console) or `taccuino captions` (small window).
+4. Log: `%LOCALAPPDATA%\taccuino\daemon.log`. To stop: `taccuino quit`. To remove the service: `taccuino uninstall-service`.
 
-## Limiti e cose da sapere
+## Limits and things to know
 
-- **NPU**: con il profilo `npu` abbiamo visto `ZE_RESULT_ERROR_DEVICE_LOST` due volte durante call Teams (causa non
-  confermata). Il profilo consigliato è la GPU (`xe`); su errore del device Whisper si ricarica sullo stesso device
-  e riprova (2 volte). `taccuino setup` non sceglie mai l'NPU da solo.
-- **RAM**: con Whisper large-v3-turbo int8 caricato il processo del live worker occupa circa 1-2 GB. Su macchine più
-  strette `taccuino setup` propone `turbo-int4` o `small-int8` (soglie euristiche, non misurate: prova con
-  `scripts/bench_asr.py`). Un solo modello è in RAM alla volta.
-- **Teams con dispositivo diverso dal predefinito di Windows**: l'audio di sistema non viene registrato. Allinea il
-  dispositivo di Teams o imposta `system_source`.
-- **PowerShell 5.1 e 7** hanno profili separati. `schtasks /SC ONLOGON` richiede amministratore (c'è il ripiego).
-- La console semplice (`--plain`) non ha la cronologia dei comandi; la TUI sì.
-- Mai usare `os.kill(pid, 0)` su Windows per vedere se un processo vive: termina il processo.
+- **NPU**: with the `npu` profile we saw `ZE_RESULT_ERROR_DEVICE_LOST` twice during Teams calls (cause not
+  confirmed). On a device error Whisper reloads on the same device and retries (twice). `taccuino setup` never picks
+  the NPU by itself.
+- **RAM**: with Whisper large-v3-turbo int8 loaded the live worker process takes about 1-2 GB. On tighter machines
+  `taccuino setup --profile xe` proposes `turbo-int4` or `small-int8` (heuristic thresholds, not measured: try with
+  `scripts/bench_asr.py`). Parakeet: ~230 MB measured on Linux. Only one model is in RAM at a time.
+- **Teams with a device other than the Windows default**: the system audio is not recorded. Align Teams' device or
+  set `system_source`.
+- **PowerShell 5.1 and 7** have separate profiles. `schtasks /SC ONLOGON` needs administrator rights (there is the fallback).
+- The simple console (`--plain`) has no command history; the TUI does.
+- Never use `os.kill(pid, 0)` on Windows to see whether a process is alive: it terminates the process.
 
-## Se qualcosa non va
+## If something goes wrong
 
-`taccuino doctor` dice cosa manca. Poi: `taccuino status`, `%LOCALAPPDATA%\taccuino\daemon.log`, e per un worker
-live fermo `meetings\<cartella>\live.driver` (ultimo battito) e `live.jsonl` (righe trascritte).
+`taccuino doctor` says what is missing. Then: `taccuino status`, `%LOCALAPPDATA%\taccuino\daemon.log`, and for a stuck
+live worker `meetings\<folder>\live.driver` (last heartbeat) and `live.jsonl` (transcribed lines).

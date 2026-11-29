@@ -1,4 +1,4 @@
-"""Implementazione Linux dell'interfaccia di `taccuino.platforms`."""
+"""Linux implementation of the `taccuino.platforms` interface."""
 from .audio import Recorder, list_audio_devices  # noqa: F401
 from .detect import mic_users  # noqa: F401
 from .service import install_service, uninstall_service  # noqa: F401

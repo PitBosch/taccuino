@@ -1,89 +1,86 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="96" alt="Logo di Taccuino">
+  <img src="docs/assets/logo.svg" width="96" alt="Taccuino logo">
 </p>
 
 <h1 align="center">Taccuino</h1>
 
-Registratore di riunioni **sempre attivo**, ispirato a Granola, **senza bot** che entrano nella call.
-Funziona su **Windows** e **Linux**. Trascrive in locale, con uno di due motori:
-- **Parakeet** su CPU (whisper.cpp): circa 230 MB di RAM e mezzo secondo per frase;
-- **Whisper** su GPU o NPU Intel (OpenVINO).
+An **always-on** meeting recorder, inspired by Granola, with **no bots** joining the call.
+It runs on **Windows** and **Linux** and transcribes locally with one of two engines:
+- **Parakeet** on the CPU (whisper.cpp), the default: about 230 MB of RAM and half a second per sentence;
+- **Whisper** on an Intel GPU or NPU (OpenVINO).
 
-Haiku, tramite Claude Code (`claude -p --model haiku`), rivede il testo con il tuo vocabolario e scrive le note.
+Haiku, through Claude Code (`claude -p --model haiku`), reviews the text with your vocabulary and writes the notes.
 
-1. Un servizio resta in ascolto. Quando un'app (Teams, Meet, Zoom, Slack…) apre il microfono, registra
-   **microfono + audio di sistema** su due canali. Quando lo rilascia, si ferma.
-2. **Durante la call** trascrive in streaming e, ogni 15 minuti, Haiku corregge il testo e aggiunge appunti.
-   Le persone remote vengono distinte dalla voce ("Call A", "Call B", …) e Haiku dà loro un nome quando si capisce.
-3. **A fine call** Haiku scrive la nota finale (sintesi, decisioni, azioni, partecipanti), sceglie titolo e
-   **sottocartella** guardando cosa c'è nell'archivio (e scrive perché), e la salva come file Markdown.
+1. A service keeps listening. When an app (Teams, Meet, Zoom, Slack…) opens the microphone, it records
+   **microphone + system audio** on two channels. When the app releases it, recording stops.
+2. **During the call** it transcribes in streaming and, every 15 minutes, Haiku corrects the text and adds notes.
+   Remote people are told apart by their voice ("Call A", "Call B", …) and Haiku names them when it becomes clear.
+3. **At the end of the call** Haiku writes the final note (summary, decisions, actions, participants), picks the title
+   and the **subfolder** by looking at what is already in the archive (and says why), and saves it as Markdown.
 
-> Taccuino **non emette mai suoni**: registra soltanto. L'audio resta sul PC; al cloud va solo il testo,
-> inviato a Claude tramite Claude Code.
+> Taccuino **never plays any sound**: it only records. The audio stays on the PC; only text goes to the cloud,
+> sent to Claude through Claude Code.
+
+Haiku writes the notes in the language spoken in the meeting; the program itself (commands, logs) is in English.
 
 ```
- microfono ─┐                         ┌─ L: tu + chi è in stanza ─┐
-            ├─ audio.flac (stereo) ───┤                           ├─ Parakeet/Whisper ─▶ live.jsonl ─▶ Haiku ─▶ nota .md
- sistema  ──┘    (durante la call)    └─ R: partecipanti remoti  ─┘
+ microphone ─┐                         ┌─ L: you + people in the room ─┐
+             ├─ audio.flac (stereo) ───┤                               ├─ Parakeet/Whisper ─▶ live.jsonl ─▶ Haiku ─▶ note .md
+ system    ──┘    (during the call)    └─ R: remote participants     ─┘
 ```
 
-## Da dove cominciare
+## Where to start
 
-| voglio… | vai a |
+| I want to… | go to |
 |---|---|
-| installarlo **su Windows** | [docs/windows/README.md](docs/windows/README.md) |
-| installarlo **su Linux** | [docs/linux/README.md](docs/linux/README.md) |
-| farlo installare **a Claude Code** | apri Claude Code nella cartella del repo e scrivi: *"segui claude_install.md"* |
-| capire comandi, impostazioni, vocabolari, modelli | [docs/reference.md](docs/reference.md) |
-| lavorare sul codice | [CLAUDE.md](CLAUDE.md) |
+| install it **on Windows** | [docs/windows/README.md](docs/windows/README.md) |
+| install it **on Linux** | [docs/linux/README.md](docs/linux/README.md) |
+| have **Claude Code** install it | open Claude Code in the repo folder and type: *"follow claude_install.md"* |
+| understand commands, settings, vocabularies, models | [docs/reference.md](docs/reference.md) |
+| work on the code | [CLAUDE.md](CLAUDE.md) |
 
-## In breve
+## In short
 
 ```bash
-pip install -e .          # in un venv, dalla cartella del repo
-taccuino doctor           # controlla requisiti: OpenVINO, RAM, ffmpeg, Claude Code, modello, audio
-taccuino setup --download --service   # sceglie profilo e modello per la tua macchina, scarica Whisper, installa il servizio
-taccuino                  # console sulla riunione in corso (o l'ultima)
+pip install -e .          # in a venv, from the repo folder
+taccuino doctor           # checks requirements: compiler, RAM, ffmpeg, Claude Code, model, audio
+taccuino setup --download --service   # configures Parakeet, builds its library, downloads the model, installs the service
+taccuino                  # console on the meeting in progress (or the last one)
 ```
 
-Per usare Parakeet al posto di Whisper:
+`setup` builds the Parakeet library from whisper.cpp with our patch: it needs git, cmake and a C++ compiler.
+To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`.
+The measured comparison of the two engines is in [docs/reference.md](docs/reference.md#parakeet-profile-parakeet).
+
+Daily use:
 
 ```bash
-taccuino parakeet-build            # una volta sola: compila whisper.cpp con la nostra patch (serve git, cmake e un compilatore C++)
-taccuino config profile parakeet
-taccuino download                  # modello q4_0, circa 340 MB su disco
-```
-
-Il confronto misurato tra i due motori è in [docs/reference.md](docs/reference.md#parakeet-profilo-parakeet).
-
-Uso quotidiano:
-
-```bash
-taccuino status                     # in ascolto / in registrazione / in elaborazione
-taccuino start "1:1 con Marco"      # registrazione manuale (riunione dal vivo)
-taccuino split                      # call di fila: chiude questa riunione e ne apre un'altra
-taccuino note "budget da rivedere"  # appunto, interpretato dal segretario (Haiku)
+taccuino status                     # listening / recording / processing
+taccuino start "1:1 with Alex"      # manual recording (in-person meeting)
+taccuino split                      # back-to-back calls: closes this meeting and opens another
+taccuino note "budget to review"    # note, interpreted by the secretary (Haiku)
 taccuino stop
 ```
 
-Le note finiscono in `output_dir` (di default `Documenti/Taccuino`; `taccuino setup --output-dir …` per cambiarla).
+The notes go to `output_dir` (by default `Documents/Taccuino`; `taccuino setup --output-dir …` to change it).
+The Italian command names of older versions (`riassumi`, `chiedi`, `sottotitoli`, `vocabolario`) still work.
 
-## Com'è fatto il repo
+## How the repo is organised
 
 ```
-taccuino/                 pacchetto Python (logica comune, uguale su ogni sistema)
-  platforms/linux/        tutto ciò che dipende da Linux: cattura audio (ffmpeg+PipeWire), rilevamento mic, systemd
-  platforms/windows/      tutto ciò che dipende da Windows: cattura WASAPI, registro "privacy microfono", Utilità di pianificazione
-native/                   patch di whisper.cpp per Parakeet (pesi letti dal disco strato per strato) e commit fissato
+taccuino/                 Python package (shared logic, the same on every OS)
+  platforms/linux/        everything Linux-specific: audio capture (ffmpeg+PipeWire), mic detection, systemd
+  platforms/windows/      everything Windows-specific: WASAPI capture, "microphone privacy" registry, Task Scheduler
+native/                   whisper.cpp patch for Parakeet (weights read from disk layer by layer) and pinned commit
 docs/
-  windows/README.md       installazione, requisiti e limiti su Windows
-  linux/README.md         installazione, requisiti e limiti su Linux
-  reference.md            comandi, impostazioni, vocabolari, scelta dei modelli, prestazioni
+  windows/README.md       installation, requirements and limits on Windows
+  linux/README.md         installation, requirements and limits on Linux
+  reference.md            commands, settings, vocabularies, model choice, performance
 tests/                    python -m unittest discover -s tests
-scripts/bench_asr.py      benchmark dei modelli di trascrizione
-claude_install.md         procedura di installazione per Claude Code
-CLAUDE.md                 guida al codice per chi (o cosa) lo modifica
+scripts/bench_asr.py      benchmark of the transcription models
+claude_install.md         installation procedure for Claude Code
+CLAUDE.md                 guide to the code for whoever (or whatever) changes it
 ```
 
-Per aggiungere un sistema operativo basta una nuova cartella in `taccuino/platforms/` con la stessa interfaccia
-(descritta in `taccuino/platforms/__init__.py`).
+To add an operating system, add a folder in `taccuino/platforms/` with the same interface
+(described in `taccuino/platforms/__init__.py`).

@@ -1,11 +1,11 @@
-"""Parakeet su whisper.cpp: compilazione della libreria nativa (`taccuino parakeet-build`) e caricamento con ctypes.
+"""Parakeet on whisper.cpp: building the native library (`taccuino parakeet-build`) and loading it with ctypes.
 
-La libreria si costruisce dai sorgenti ufficiali di whisper.cpp, al commit fissato in `native/whisper.cpp.commit`,
-con la patch `native/whisper.cpp-parakeet-stream.patch`, che aggiunge:
-  - lo streaming dei pesi dell'encoder: le grandi matrici di ogni strato si leggono dal file mentre si calcola lo
-    strato precedente (2 slot da ~14 MB in RAM invece di ~330 MB);
-  - `taccuino-asr`, una libreria con tre funzioni C (tq_open, tq_transcribe, tq_close) chiamate da Python.
-Serve git, cmake e un compilatore C++ (g++ su Linux, Visual Studio Build Tools su Windows). Su CPU con AVX2/AVX512.
+The library is built from the official whisper.cpp sources, at the commit pinned in `native/whisper.cpp.commit`,
+with the patch `native/whisper.cpp-parakeet-stream.patch`, which adds:
+  - encoder weight streaming: the large matrices of each layer are read from the file while the previous layer
+    is being computed (2 slots of ~14 MB in RAM instead of ~330 MB);
+  - `taccuino-asr`, a library with three C functions (tq_open, tq_transcribe, tq_close) called from Python.
+Requires git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows). CPU with AVX2/AVX512.
 """
 from __future__ import annotations
 
@@ -36,10 +36,10 @@ def _run(*cmd: str, cwd: Path | None = None) -> None:
 
 
 def build(jobs: int = 0) -> Path:
-    """Scarica whisper.cpp al commit fissato, applica la patch e compila la libreria. Restituisce il percorso."""
+    """Fetches whisper.cpp at the pinned commit, applies the patch and builds the library. Returns its path."""
     for exe in ("git", "cmake"):
         if not shutil.which(exe):
-            sys.exit(f"Manca {exe}. Installa: {platforms.build_hint}")
+            sys.exit(f"{exe} is missing. Install: {platforms.build_hint}")
     commit = (NATIVE_SRC / "whisper.cpp.commit").read_text().strip()
     patch = NATIVE_SRC / "whisper.cpp-parakeet-stream.patch"
     src = BUILD_ROOT / "whisper.cpp"
@@ -52,7 +52,7 @@ def build(jobs: int = 0) -> Path:
     _run("git", "clean", "-q", "-fdx", "-e", "build", cwd=src)
     _run("git", "apply", "--whitespace=nowarn", str(patch), cwd=src)
     bdir = src / "build"
-    # libreria unica: ggml e parakeet statici dentro taccuino-asr; niente GPU (si usa la CPU)
+    # single library: ggml and parakeet linked statically into taccuino-asr; no GPU (the CPU is used)
     _run("cmake", "-S", str(src), "-B", str(bdir), "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
          "-DGGML_VULKAN=OFF", "-DGGML_CUDA=OFF", "-DGGML_CCACHE=OFF", "-DWHISPER_BUILD_TESTS=OFF",
          "-DWHISPER_BUILD_SERVER=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
@@ -60,17 +60,17 @@ def build(jobs: int = 0) -> Path:
          "-j", str(jobs or os.cpu_count() or 4))
     found = sorted(bdir.rglob(platforms.native_lib_name), key=lambda p: p.stat().st_mtime)
     if not found:
-        sys.exit(f"Compilazione finita ma {platforms.native_lib_name} non trovata in {bdir}")
+        sys.exit(f"Build finished but {platforms.native_lib_name} was not found in {bdir}")
     out = BUILD_ROOT / platforms.native_lib_name
     shutil.copy2(found[-1], out)
-    print(f"[taccuino] libreria Parakeet pronta: {out}", flush=True)
+    print(f"[taccuino] Parakeet library ready: {out}", flush=True)
     return out
 
 
 def load(path: Path | None = None) -> ctypes.CDLL:
     p = path or lib_path()
     if not p.exists():
-        raise RuntimeError(f"libreria Parakeet non trovata ({p}): esegui `taccuino parakeet-build`")
+        raise RuntimeError(f"Parakeet library not found ({p}): run `taccuino parakeet-build`")
     lib = ctypes.CDLL(str(p))
     lib.tq_open.restype = ctypes.c_void_p
     lib.tq_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]

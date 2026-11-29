@@ -1,200 +1,214 @@
-# Riferimento
+# Reference
 
-## Etichette degli speaker
+## Speaker labels
 
-- **Io**: lo speaker con più parlato sul canale microfono. **In sala N**: altre voci sul microfono (riunioni dal vivo).
-- **Speaker N**: partecipanti remoti (canale di sistema). Claude prova a dedurre i nomi dal contesto ("Marco (Speaker 2)").
-- Durante la call le righe live sono **Io** (microfono) e, per il canale di sistema, **Call A**, **Call B**, … (voci
-  distinte, vedi sotto) oppure **Call** se la voce non si riconosce o la funzione è spenta. Niente diarization completa.
+- **Me**: the speaker with the most speech on the microphone channel. **In room N**: other voices on the microphone
+  (in-person meetings).
+- **Speaker N**: remote participants (system channel). Claude tries to infer the names from context ("Alex (Speaker 2)").
+- During the call the live lines are **Me** (microphone) and, for the system channel, **Call A**, **Call B**, …
+  (distinct voices, see below) or **Call** if the voice is not recognised or the feature is off. No full diarization.
+- Meetings recorded by older versions use **Io** and **In sala N**: they are still read correctly.
 
-### Voci della call nel live
+### Call voices in the live transcript
 
-Con `live_speakers` (default on) ogni riga "Call" fissata riceve un embedding vocale (wespeaker con sherpa-onnx, CPU,
-1 thread, al massimo i primi 3 s di parlato) confrontato con le voci già sentite: similarità coseno ≥
-`speaker_threshold` → stessa voce, altrimenti voce nuova (max 8). Le righe con meno di 1 s di parlato non creano voci
-(restano "Call" se non somigliano a nessuna). Lo stato è in `live.speakers.json`, così le etichette restano le stesse
-se il worker riparte. Quando Haiku corregge il testo (stessa chiamata, nessun costo in più) propone un nome per una
-voce solo se il testo lo rende chiaro (si presenta, viene chiamata per nome): `live.names.json`. Console, sottotitoli,
-appunti e nota finale mostrano il nome se c'è, altrimenti "Call A".
+With `live_speakers` (default on) every committed "Call" line gets a voice embedding (wespeaker with sherpa-onnx, CPU,
+1 thread, at most the first 3 s of speech) compared with the voices heard so far: cosine similarity ≥
+`speaker_threshold` → same voice, otherwise a new voice (max 8). Lines with less than 1 s of speech create no voices
+(they stay "Call" if they resemble none). The state is in `live.speakers.json`, so the labels stay the same if the
+worker restarts. When Haiku corrects the text (same call, no extra cost) it proposes a name for a voice only if the
+text makes it clear (they introduce themselves, they are called by name): `live.names.json`. Console, captions,
+notes and the final note show the name when there is one, otherwise "Call A".
 
-- Costo misurato (i5-1145G7): ~85 ms di CPU per riga (≤ 3 s di parlato), ~0,2 s per caricare il modello alla prima
-  riga Call, ~100 MB di RAM in più nel live worker. Il modello serve già scaricato (`taccuino download` o
-  `taccuino setup --download --with-diarization`); se manca, o manca sherpa-onnx, le righe restano "Call".
-- **Calibrare `speaker_threshold`** (0,55 è un valore iniziale scelto su audio di prova, non su call vere con più
-  persone): se la stessa persona finisce divisa in più voci, abbassala (es. 0,5); se persone diverse finiscono nella
-  stessa voce, alzala (es. 0,6). Le voci già create in una riunione restano.
-- Con gli altoparlanti le righe duplicate dall'eco vengono scartate per similarità. Le cuffie restano meglio.
+- Measured cost (i5-1145G7): ~85 ms of CPU per line (≤ 3 s of speech), ~0.2 s to load the model at the first
+  Call line, ~100 MB more RAM in the live worker. The model must already be downloaded (`taccuino download` or
+  `taccuino setup --download --with-diarization`); if it is missing, or sherpa-onnx is missing, lines stay "Call".
+- **Calibrating `speaker_threshold`** (0.55 is a starting value chosen on test audio, not on real calls with several
+  people): if the same person ends up split into several voices, lower it (e.g. 0.5); if different people end up in
+  the same voice, raise it (e.g. 0.6). The voices already created in a meeting stay.
+- With speakers instead of headphones, lines duplicated by the echo are dropped by similarity. Headphones are better.
 
-## Durante la call
+## During the call
 
-Il daemon lancia per tutta la call un **live worker** (processo separato, con Whisper caricato solo in quel momento):
+For the whole call the daemon runs a **live worker** (a separate process, with the ASR model loaded only then):
 
-- trascrive in streaming il FLAC che si sta scrivendo; ogni `live_clean_seconds` (15 min, in una pausa) Haiku corregge
-  in blocco le frasi accumulate (i "Grazie." inventati li toglie già un filtro deterministico);
-- ogni `live_notes_minutes` (15) Haiku aggiunge **appunti mirati** (decisioni, azioni, numeri, date) alla nota, già
-  nella sottocartella che sceglie alla prima passata guardando l'archivio (può aprire qualche documento) e di cui
-  scrive il motivo nella nota; `exclude_folders` esclude le cartelle di servizio;
-- a fine call Haiku scrive la nota finale **dalla trascrizione live** (pochi secondi, niente GPU), col titolo finale
-  e la sezione "Appunti di Claude durante la riunione". Per avere anche gli speaker separati (diarization + secondo
-  passaggio di Whisper): `taccuino config final_transcribe true`.
+- it transcribes in streaming the FLAC being written; every `live_clean_seconds` (15 min, during a pause) Haiku
+  corrects the accumulated sentences in one go, with your vocabulary (the invented "Grazie." are already removed by a
+  deterministic filter);
+- every `live_notes_minutes` (15) Haiku adds **focused notes** (decisions, actions, numbers, dates) to the note,
+  already in the subfolder it picks at the first pass by looking at the archive (it may open a few documents), and
+  writes the reason in the note; `exclude_folders` excludes service folders;
+- at the end of the call Haiku writes the final note **from the live transcript** (a few seconds, no GPU), with the
+  final title and the section "Claude's notes during the meeting". To also get separate speakers (diarization + a
+  second ASR pass): `taccuino config final_transcribe true`.
 
-`taccuino config live_transcribe false` spegne tutto questo. Console e sottotitoli leggono i file del worker.
+`taccuino config live_transcribe false` turns all this off. Console and captions read the worker's files.
 
-## Call di fila nella stessa registrazione
+## Back-to-back calls in the same recording
 
-Se tra due call il microfono non viene mai rilasciato, la registrazione è una sola. Tre modi per separarle:
+If the microphone is never released between two calls, the recording is a single one. Three ways to split it:
 
-- **Automatico** (`auto_split`, default on): a fine registrazione, se dura più di `split_min_minutes` (40), Haiku
-  legge il transcript e, solo se è sicuro, indica dove comincia ogni riunione successiva. Ogni parte diventa una nota
-  con la sua cartella e il suo titolo; la nota riporta il motivo del taglio. Il silenzio non è un segnale affidabile
-  (nella registrazione reale usata per progettarlo la pausa più lunga era 25 s, dentro la stessa call).
-- **Dal vivo**: `/split [titolo]` in console, o `taccuino split`: chiude la riunione e ne apre subito un'altra.
-- **A posteriori**: `taccuino split <cartella> [MM:SS]` taglia dove dici tu (senza orario decide Haiku).
-  Le cartelle stanno in `meetings/`; l'audio si conserva `keep_audio_days` giorni.
+- **Automatic** (`auto_split`, default on): at the end of the recording, if it lasts more than `split_min_minutes` (40),
+  Haiku reads the transcript and, only when sure, says where each following meeting starts. Each part becomes a note
+  with its own folder and title; the note states the reason for the cut. Silence is not a reliable signal
+  (in the real recording used to design this, the longest pause was 25 s, inside the same call).
+- **Live**: `/split [title]` in the console, or `taccuino split`: closes the meeting and opens another right away.
+- **Afterwards**: `taccuino split <folder> [MM:SS]` cuts where you say (without a time, Haiku decides).
+  The folders are in `meetings/`; the audio is kept for `keep_audio_days` days.
 
-## Il segretario (appunti e Jira)
+## The secretary (notes and Jira)
 
-`n testo` (o `taccuino note "testo"`) non salva solo l'appunto: Haiku lo interpreta con il contesto della call e lo mette
-nella nota, sezione "I miei appunti". Se l'appunto è un'azione prepara un task Jira: **chiesto esplicitamente**
-("n crea task: …") lo crea subito, **altrimenti** lo propone (`jira`, `jira ok 2` / `jira ok tutte`, `jira no 1`).
-Jira passa dal **connettore Atlassian già collegato a Claude Code** (nessun token in Taccuino; verifica con
-`claude mcp list`). Opzioni: `jira_project`, `jira_issue_type`.
+`n text` (or `taccuino note "text"`) does not just save the note: Haiku interprets it with the call's context and puts
+it in the meeting note, section "My notes". If the note is an action it prepares a Jira task: **explicitly requested**
+("n create task: …") it is created right away, **otherwise** it is proposed (`jira`, `jira ok 2` / `jira ok all`,
+`jira no 1`). Jira goes through the **Atlassian connector already connected to Claude Code** (no tokens in Taccuino;
+check with `claude mcp list`). Options: `jira_project`, `jira_issue_type`.
 
-## Vocabolari
+## Vocabularies
 
-Due fonti, usate da Whisper (prompt corto), dalla correzione di Haiku, dal segretario e dalle note finali:
+Two sources, used by Whisper (short prompt), by Haiku's corrections (live and final, also with Parakeet), by the
+secretary and by the final notes:
 
-1. **Dal vault Obsidian** (globale): `taccuino vocabolario` fa compilare a Haiku persone, progetti, aziende, sigle e
-   gergo dal vault, trovato da solo (o `vault_path`; se le note stanno già in un vault, è quello). In locale si
-   estraggono solo i *candidati* (titoli, link, alias, tag, nomi propri, sigle): il testo delle note non viene inviato.
-   Il daemon lo rigenera ogni `vocab_refresh_days` (7; 0 = mai). `taccuino vocabolario --show` lo mostra.
-2. **Per progetto** (nella KB): un file `Vocabolario.md` in una cartella dell'archivio, una voce per riga:
+1. **From the Obsidian vault** (global): `taccuino vocabulary` has Haiku compile people, projects, companies, acronyms
+   and jargon from the vault, found automatically (or `vault_path`; if the notes already go into a vault, that is the
+   one). Locally only the *candidates* are extracted (titles, links, aliases, tags, proper nouns, acronyms): the text
+   of the notes is not sent. The daemon rebuilds it every `vocab_refresh_days` (7; 0 = never).
+   `taccuino vocabulary --show` shows it.
+2. **Per project** (in the KB): a `Vocabulary.md` file in a folder of the archive, one entry per line
+   (`Vocabolario.md`, the name used by older versions, is read too):
 
    ```
-   - Quasar — sistema di acquisizione dati (trascritto anche "Quasi")
-   - Orione — nome in codice del progetto
+   - Quasar — data acquisition system (also transcribed as "Quasi")
+   - Orion — project code name
    ```
 
-   Vale per le riunioni archiviate in quella cartella e sotto; finché la cartella non è scelta valgono i termini di
-   tutti i progetti, un termine a testa per file. A Whisper arrivano solo i termini (max ~450 caratteri, i primi contano
-   di più); Haiku legge anche le note, compresi gli errori tipici. **Questi file contengono dati dei clienti: restano
-   nella KB, mai nel repo.**
+   It applies to the meetings filed in that folder and below; while the folder is not chosen yet, the terms of all
+   projects apply, one term per file in turn. Whisper gets only the terms (max ~450 characters, the first ones count
+   most); Haiku also reads the notes, including the typical errors. **These files contain client data: they stay in
+   the KB, never in the repo.**
 
-I termini in `taccuino config vocabulary "…"` si aggiungono in testa.
+The terms in `taccuino config vocabulary "…"` are added first.
 
 ## Console
 
-`taccuino` apre un'interfaccia in stile Claude Code sulla riunione in corso (o sull'ultima).
+`taccuino` opens a Claude Code-style interface on the meeting in progress (or the last one).
 
-| comando | cosa fa |
+| command | what it does |
 |---|---|
-| `r [min]` · `/riassumi` | riassunto degli ultimi N minuti (default 5) |
-| `t [min]` · `/trascrizione` | trascrizione degli ultimi N minuti |
-| `n testo` · `/nota` | appunto con timestamp |
-| `/start [titolo]` · `/stop` | registrazione manuale |
-| `/split [titolo]` | call di fila: chiude questa riunione e ne apre un'altra |
-| `/live` · `/stato` · `/help` · `/esci` | |
-| qualsiasi frase | domanda a Claude Haiku sulla riunione |
+| `r [min]` · `/recap` | recap of the last N minutes (default 5) |
+| `t [min]` · `/transcript` | transcript of the last N minutes |
+| `n text` · `/note` | note for the secretary, with timestamp |
+| `/jira [ok N\|no N]` | the secretary's Jira proposals |
+| `/start [title]` · `/stop` | manual recording |
+| `/split [title]` | back-to-back calls: closes this meeting and opens another |
+| `/live` · `/status` · `/help` · `/quit` | |
+| any sentence | question to Claude Haiku about the meeting |
 
-`/` mostra il menu (Tab completa, ↑↓ sceglie); Esc annulla una risposta in arrivo; Ctrl-D esce. Senza terminale o con
-`taccuino console --plain` parte la console semplice. Anche da script: `taccuino riassumi 5`, `taccuino chiedi "…"`.
+`/` shows the menu (Tab completes, ↑↓ chooses); Esc cancels an incoming answer; Ctrl-D quits. Without a terminal or with
+`taccuino console --plain` the simple console starts. From scripts too: `taccuino recap 5`, `taccuino ask "…"`.
+The Italian names of older versions (`/riassumi`, `/nota`, `/esci`, `taccuino riassumi`, …) still work.
 
-## Comandi
+## Commands
 
 ```
-taccuino doctor                    controlla i requisiti (sola lettura)
+taccuino doctor                    checks the requirements (read-only)
 taccuino setup [--yes] [--model parakeet-q4|turbo-int8|turbo-int4|small-int8|small-int4|base-int8]
                [--profile parakeet|xe|npu|cpu]
                [--output-dir DIR] [--download] [--with-diarization] [--service]
-taccuino status | start [titolo] | stop | split [DIR [MM:SS]] | note "testo" | list
-taccuino process FILE|DIR          elabora un file audio/video o una cartella riunione
-taccuino summarize DIR             rigenera solo le note di Claude
-taccuino parakeet-build            compila la libreria di Parakeet (whisper.cpp; serve git, cmake, compilatore C++)
+taccuino status | start [title] | stop | split [DIR [MM:SS]] | note "text" | list
+taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
+taccuino process FILE|DIR          processes an audio/video file or a meeting folder
+taccuino summarize DIR             regenerates only Claude's notes
+taccuino parakeet-build            builds the Parakeet library (whisper.cpp; needs git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
-taccuino config [CHIAVE [VALORE]]  mostra o cambia le impostazioni
+taccuino config [KEY [VALUE]]      shows or changes the settings
 ```
 
-## Impostazioni
+## Settings
 
-`taccuino config` le mostra tutte, `taccuino config KEY VALUE` le modifica (il daemon le ricarica).
+`taccuino config` shows them all, `taccuino config KEY VALUE` changes them (the daemon reloads them).
 
-| chiave | default | note |
+| key | default | notes |
 |---|---|---|
-| `profile` | `xe` | `parakeet` (CPU, pochissima RAM), `xe` (GPU), `npu`, `cpu` |
-| `asr_model` | — | sostituisce il modello del profilo (repo OpenVINO su Hugging Face) |
-| `language` | `it` | `en`, oppure `auto` (sconsigliato: Whisper allucina in inglese sui silenzi) |
-| `output_dir` | `Documenti/Taccuino` | dove vanno le note (un vault Obsidian va bene) |
-| `exclude_folders` | `[]` | sottocartelle dove Claude non archivia mai |
-| `vocabulary`, `vault_path`, `vocab_refresh_days` | — / auto / 7 | vedi Vocabolari |
-| `claude_extra_prompt` | — | istruzioni extra per le note |
-| `ignore_apps` | ffmpeg, obs… | app che aprono il microfono senza essere riunioni |
-| `start_delay` / `stop_delay` | 5 s / 20 s | isteresi del rilevamento |
-| `min_meeting_seconds` | 60 | sotto questa durata la registrazione viene scartata |
-| `auto_split` / `split_min_minutes` | true / 40 | divisione automatica di call di fila |
-| `final_transcribe` | false | true = a fine call ritrascrive tutto con diarization (più lento) |
-| `num_speakers` / `cluster_threshold` | -1 / 0.6 | solo con `final_transcribe` |
-| `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correzione e appunti durante la call (0 = solo a fine call / mai) |
-| `live_speakers` / `speaker_threshold` | true / 0.55 | voci distinte "Call A/B…" nel live; soglia di similarità (più alta = più voci) |
-| `keep_audio_days` | 14 | 0 = cancella l'audio subito dopo l'elaborazione |
+| `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `xe` (Intel GPU), `npu`, `cpu` (Whisper on the CPU) |
+| `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
+| `language` | `it` | Whisper only (Parakeet detects the language): `en`, or `auto` (not recommended: Whisper hallucinates in English on silence) |
+| `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
+| `exclude_folders` | `[]` | subfolders where Claude never files anything |
+| `vocabulary`, `vault_path`, `vocab_refresh_days` | — / auto / 7 | see Vocabularies |
+| `claude_extra_prompt` | — | extra instructions for the notes |
+| `ignore_apps` | ffmpeg, obs… | apps that open the microphone without being meetings |
+| `start_delay` / `stop_delay` | 5 s / 20 s | detection hysteresis |
+| `min_meeting_seconds` | 60 | below this duration the recording is discarded |
+| `auto_split` / `split_min_minutes` | true / 40 | automatic split of back-to-back calls |
+| `final_transcribe` | false | true = at the end of the call transcribes everything again with diarization (slower) |
+| `num_speakers` / `cluster_threshold` | -1 / 0.6 | only with `final_transcribe` |
+| `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correction and notes during the call (0 = only at the end / never) |
+| `live_speakers` / `speaker_threshold` | true / 0.55 | distinct "Call A/B…" voices in the live transcript; similarity threshold (higher = more voices) |
+| `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
 
-## Prestazioni misurate (i5-1145G7, Iris Xe 80 EU, 16 GB)
+## Models
 
-| passo | device | velocità |
-|---|---|---|
-| Whisper large-v3-turbo int8 | GPU Iris Xe | RTF ~0,2–0,28 (2 min di audio in 24–33 s) |
-| Diarization sherpa-onnx | CPU, 4 thread | RTF ~0,075 |
-| Note con Claude Haiku | cloud | ~15 s |
+### Parakeet (profile `parakeet`)
 
-## Scelta dei modelli
-
-Modelli che girano con `openvino_genai` 2026.4 (repo `OpenVINO/…` su Hugging Face; `taccuino setup --model` ne sceglie uno):
-
-| modello | note |
-|---|---|
-| **whisper-large-v3-turbo-int8** | default: ottimo rapporto qualità/velocità su iGPU; ~830 MB su disco, ~1–2 GB di RAM caricato (misurato) |
-| whisper-large-v3-turbo-int4 | più leggero: **da verificare** (RAM e qualità non misurate) |
-| whisper-small-int8 / int4, base-int8 | per macchine con poca RAM: qualità inferiore, non misurata qui |
-| Qwen3-ASR 1.7B / 0.6B int8 (conversioni community) | `asr_model circulus/Qwen3-ASR-1.7B-int8-ov`; più lento, storpia di più i nomi propri |
-| distil-whisper large-v3 | **solo inglese**: escluso |
-
-Benchmark su Iris Xe (clip italiana di 2 min, `scripts/bench_asr.py`): Whisper turbo int8 RTF 0,13; Qwen3-ASR 1.7B int8
-RTF 0,45. WER su 120 frasi FLEURS italiane: Whisper turbo 2,91%, Qwen3-ASR 1.7B 3,43%.
-
-### Parakeet (profilo `parakeet`)
-
-Parakeet TDT 0.6B v3 (NVIDIA, 25 lingue europee, lingua riconosciuta da sola) su whisper.cpp in **CPU**, con una
-patch nostra (`native/`): le grandi matrici dell'encoder non restano in RAM ma si leggono dal file strato per strato,
-mentre si calcola lo strato precedente (2 slot da ~14 MB). Non ha prompt: il vocabolario lo usa Haiku quando rivede
-il testo (correzione live e nota finale).
+Parakeet TDT 0.6B v3 (NVIDIA, 25 European languages, language detected automatically) on whisper.cpp on the **CPU**,
+with our own patch (`native/`): the large encoder matrices do not stay in RAM but are read from the file layer by
+layer, while the previous layer is being computed (2 slots of ~14 MB). It has no prompt: Haiku uses the vocabulary
+when it reviews the text (live correction and final note).
 
 ```
-taccuino parakeet-build               # una volta: scarica whisper.cpp, applica la patch, compila
-taccuino config profile parakeet
-taccuino download                     # modello ggml q4_0, ~340 MB su disco
+taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
+taccuino config profile parakeet      # the default
+taccuino download                     # ggml q4_0 model, ~340 MB on disk
 ```
 
-Linux: `sudo apt install git cmake g++`. Windows: Git, CMake e Visual Studio Build Tools (C++); compilazione su
-Windows **non ancora provata**. Misurato su i5-1145G7, 120 frasi FLEURS italiane e 60 clip live da 1–12 s:
+Linux: `sudo apt install git cmake g++`. Windows: Git, CMake and Visual Studio Build Tools (C++); the build on
+Windows **has not been tried yet**. Measured on i5-1145G7, 120 Italian FLEURS sentences and 60 live clips of 1–12 s:
 
-| | WER | latenza live media | RAM (processo intero) |
+| | WER | mean live latency | RAM (whole process) |
 |---|---|---|---|
-| Whisper turbo int8, GPU (`xe`) | 2,63% | 2,25 s | ~1,6 GB (processo + buffer GPU) |
-| **Parakeet q4 streaming, CPU** | 3,72% | 0,51 s | ~230 MB nel live, picco ~370 MB sulla nota finale |
+| Whisper turbo int8, GPU (`xe`) | 2.63% | 2.25 s | ~1.6 GB (process + GPU buffers) |
+| **Parakeet q4 streaming, CPU** | 3.72% | 0.51 s | ~230 MB live, peak ~370 MB on the final note |
 
-Audio lungo: 5 min in 21 s (i turni oltre 30 s si tagliano nel punto più silenzioso).
+Long audio: 5 min in 21 s (turns longer than 30 s are cut at the quietest point).
 
-**Diarization**: sherpa-onnx (~35 MB, offline, CPU). Serve con `final_transcribe true` (il solo modello di embedding
-anche per le voci della call nel live); si scarica con
-`taccuino download` (insieme a Whisper) o `taccuino setup --download --with-diarization`.
+### Whisper (profiles `xe`, `npu`, `cpu`)
 
-**NPU**: `taccuino config profile npu` fa girare Whisper sulla NPU (serve OpenVINO ≥ 2026.4 e il driver Intel NPU).
-Su Core Ultra 7 155H abbiamo osservato `DEVICE_LOST` in call lunghe: non è il profilo consigliato.
+Models that run with `openvino_genai` 2026.4 (repos `OpenVINO/…` on Hugging Face; `taccuino setup --model` picks one):
 
-## Dati
+| model | notes |
+|---|---|
+| **whisper-large-v3-turbo-int8** | best Whisper on an iGPU; ~830 MB on disk, ~1–2 GB of RAM when loaded (measured) |
+| whisper-large-v3-turbo-int4 | lighter: **to be verified** (RAM and quality not measured) |
+| whisper-small-int8 / int4, base-int8 | for machines with little RAM: lower quality, not measured here |
+| distil-whisper large-v3 | **English only**: excluded |
 
-- `<dati>/meetings/<data>/`: `audio.flac` (L=mic, R=sistema), `live.jsonl` (righe live), `live.clean.json` (correzioni),
-  `live.speakers.json` (voci della call), `live.names.json` (nomi delle voci),
-  `transcript.json`, `notes.txt`, `meta.json` (titolo, cartella e motivo, app, divisione).
-  `<dati>` = `%LOCALAPPDATA%\taccuino` su Windows, `~/.local/share/taccuino` su Linux (o `TACCUINO_HOME`).
-- `<output_dir>/…/*.md`: note finali.
-- Al cloud va solo il testo del transcript, inviato a Claude tramite Claude Code. L'audio resta sul PC.
+On Iris Xe (2-minute Italian clip, `scripts/bench_asr.py`): Whisper turbo int8 RTF 0.13; WER on 120 Italian FLEURS
+sentences 2.91%. With `--profile xe|cpu` and no `--model`, `taccuino setup` picks the model from the RAM: GPU + ≥ 12 GB
+→ `turbo-int8`; 8–12 GB → `turbo-int4`; less → `small-int8`; no GPU → `cpu` + `small-int8` (heuristic thresholds).
+
+**NPU**: `taccuino config profile npu` runs Whisper on the NPU (needs OpenVINO ≥ 2026.4 and the Intel NPU driver).
+On a Core Ultra 7 155H we saw `DEVICE_LOST` in long calls: it is not a recommended profile and it is never picked
+automatically.
+
+### Diarization
+
+sherpa-onnx (~35 MB, offline, CPU). Needed with `final_transcribe true` (only the embedding model is needed for the
+call voices in the live transcript); downloaded with `taccuino download` or `taccuino setup --download --with-diarization`.
+
+## Measured performance (i5-1145G7, Iris Xe 80 EU, 16 GB)
+
+| step | device | speed |
+|---|---|---|
+| Parakeet q4 streaming | CPU | 5 min of audio in 21 s; ~0.5 s per live sentence |
+| Whisper large-v3-turbo int8 | Iris Xe GPU | RTF ~0.2–0.28 (2 min of audio in 24–33 s) |
+| Diarization sherpa-onnx | CPU, 4 threads | RTF ~0.075 |
+| Notes with Claude Haiku | cloud | ~15 s |
+
+## Data
+
+- `<data>/meetings/<date>/`: `audio.flac` (L=mic, R=system), `live.jsonl` (live lines), `live.clean.json` (corrections),
+  `live.speakers.json` (call voices), `live.names.json` (voice names),
+  `transcript.json`, `notes.txt`, `meta.json` (title, folder and reason, apps, split).
+  `<data>` = `%LOCALAPPDATA%\taccuino` on Windows, `~/.local/share/taccuino` on Linux (or `TACCUINO_HOME`).
+- `<output_dir>/…/*.md`: final notes.
+- Only the transcript text goes to the cloud, sent to Claude through Claude Code. The audio stays on the PC.

@@ -1,4 +1,4 @@
-"""Trascrizione (Whisper su OpenVINO GenAI, oppure Parakeet su whisper.cpp in CPU) e diarization (sherpa-onnx su CPU)."""
+"""Transcription (Whisper on OpenVINO GenAI, or Parakeet on whisper.cpp on the CPU) and diarization (sherpa-onnx, CPU)."""
 from __future__ import annotations
 
 import gc
@@ -24,20 +24,20 @@ def ensure_whisper(repo_id: str) -> str:
     if not marker.exists():
         from huggingface_hub import snapshot_download
         p.parent.mkdir(parents=True, exist_ok=True)
-        print(f"[taccuino] scarico {repo_id} …", flush=True)
+        print(f"[taccuino] downloading {repo_id} …", flush=True)
         snapshot_download(repo_id, local_dir=str(p))
         marker.touch()
     return str(p)
 
 
 def ensure_parakeet(repo_id: str) -> str:
-    """Modello Parakeet in formato ggml (un file solo); la cartella ha lo stesso marcatore dei modelli Whisper."""
+    """Parakeet model in ggml format (a single file); its folder has the same marker as the Whisper models."""
     p = model_path(repo_id)
     f = p / "model.bin"
     marker = p / ".taccuino-complete"
     if not marker.exists():
         p.mkdir(parents=True, exist_ok=True)
-        print(f"[taccuino] scarico {repo_id} …", flush=True)
+        print(f"[taccuino] downloading {repo_id} …", flush=True)
         tmp = f.with_suffix(".part")
         urllib.request.urlretrieve(PARAKEET_URL.format(name=repo_id.split("/")[-1]), tmp)
         tmp.replace(f)
@@ -46,7 +46,7 @@ def ensure_parakeet(repo_id: str) -> str:
 
 
 def make_asr(repo_id: str, device: str, language: str | None = None, vocabulary: str = "", quiet: bool = False):
-    """Il motore giusto per il modello configurato: Parakeet (whisper.cpp) oppure Whisper/Qwen3 (OpenVINO)."""
+    """The right engine for the configured model: Parakeet (whisper.cpp) or Whisper/Qwen3 (OpenVINO)."""
     if is_parakeet(repo_id):
         return ParakeetASR(repo_id, device, language, vocabulary, quiet)
     return ASR(repo_id, device, language, vocabulary, quiet)
@@ -57,19 +57,19 @@ def ensure_diarization_models() -> tuple[str, str]:
     seg = MODELS_DIR / "sherpa-onnx-pyannote-segmentation-3-0" / "model.int8.onnx"
     emb = MODELS_DIR / EMBEDDING_URL.rsplit("/", 1)[1]
     if not seg.exists():
-        print("[taccuino] scarico modello di segmentazione …", flush=True)
+        print("[taccuino] downloading the segmentation model …", flush=True)
         with tempfile.NamedTemporaryFile(suffix=".tar.bz2") as f:
             urllib.request.urlretrieve(SEGMENTATION_URL, f.name)
             with tarfile.open(f.name) as t:
                 t.extractall(MODELS_DIR, filter="data")
     if not emb.exists():
-        print("[taccuino] scarico modello di embedding speaker …", flush=True)
+        print("[taccuino] downloading the speaker embedding model …", flush=True)
         urllib.request.urlretrieve(EMBEDDING_URL, emb)
     return str(seg), str(emb)
 
 
 def embedding_model() -> str | None:
-    """Percorso del modello di embedding speaker se è già scaricato (non scarica nulla: serve al live)."""
+    """Path of the speaker embedding model if already downloaded (downloads nothing: used by the live view)."""
     p = MODELS_DIR / EMBEDDING_URL.rsplit("/", 1)[1]
     return str(p) if p.exists() else None
 
@@ -78,7 +78,7 @@ _LANG_NAMES = {"it": "Italian", "en": "English", "fr": "French", "de": "German",
 
 
 class ASR:
-    """Whisper o Qwen3-ASR tramite openvino_genai.ASRPipeline (CPU/GPU/NPU)."""
+    """Whisper or Qwen3-ASR through openvino_genai.ASRPipeline (CPU/GPU/NPU)."""
 
     def __init__(self, repo_id: str, device: str, language: str | None = None, vocabulary: str = "",
                  quiet: bool = False):
@@ -87,22 +87,22 @@ class ASR:
         self.path = ensure_whisper(repo_id)
         self.whisper = "whisper" in repo_id.lower()
         self.cls = ov_genai.WhisperPipeline if self.whisper else ov_genai.ASRPipeline
-        self.cache = MODELS_DIR.parent / "ov_cache"  # kernel GPU/NPU compilati: il secondo avvio è molto più veloce
+        self.cache = MODELS_DIR.parent / "ov_cache"  # compiled GPU/NPU kernels: the second start is much faster
         self.cache.mkdir(parents=True, exist_ok=True)
         self.device, self.pipe = device, None
         self._open(device)
         self.language, self.vocabulary = language, vocabulary
         if not quiet:
-            print(f"[taccuino] {repo_id.split('/')[-1]} su {self.device} pronto in {time.time() - t:.1f}s", flush=True)
+            print(f"[taccuino] {repo_id.split('/')[-1]} on {self.device} ready in {time.time() - t:.1f}s", flush=True)
 
     def _open(self, device: str):
-        self.pipe = None  # libera il modello precedente prima di ricaricarlo (un solo modello in RAM)
+        self.pipe = None  # free the previous model before reloading it (one model in RAM)
         gc.collect()
         try:
             props = {"CACHE_DIR": str(self.cache)}
             if device.startswith("GPU"):
-                # senza questo il driver tiene un core al 100% in attesa attiva mentre la GPU lavora:
-                # stessa velocità, ~8× meno CPU (2,65 s → 0,34 s per chiamata su Iris Xe)
+                # without this the driver busy-waits one core at 100% while the GPU works:
+                # same speed, ~8× less CPU (2.65 s → 0.34 s per call on Iris Xe)
                 props.update(GPU_QUEUE_THROTTLE="LOW", GPU_HOST_TASK_PRIORITY="LOW")
             self.pipe = self.cls(self.path, device, **props)
         except Exception:  # noqa: BLE001
@@ -113,9 +113,9 @@ class ASR:
         try:
             return self._transcribe(audio)
         except Exception as e:  # noqa: BLE001
-            # device caduto (es. DEVICE_LOST): ricarica lo STESSO modello sullo stesso device e riprova, max 2 volte
+            # device lost (e.g. DEVICE_LOST): reload the SAME model on the same device and retry, at most twice
             for attempt in (1, 2):
-                print(f"[taccuino] errore su {self.device} ({str(e)[:120]}): ricarico e riprovo ({attempt}/2)",
+                print(f"[taccuino] error on {self.device} ({str(e)[:120]}): reloading and retrying ({attempt}/2)",
                       flush=True)
                 time.sleep(2)
                 try:
@@ -140,14 +140,14 @@ class ASR:
                 kw["context"] = self.vocabulary
         res = self.pipe.generate(audio.astype(np.float32).tolist(), **kw)
         text = res.texts[0].strip() if res.texts else ""
-        text = re.sub(r"^language \w+<asr_text>", "", text).strip()  # prefisso Qwen3-ASR
+        text = re.sub(r"^language \w+<asr_text>", "", text).strip()  # Qwen3-ASR prefix
         if self.vocabulary and len(text.split()) >= 3 and text.lower().strip(" .,") in self.vocabulary.lower():
-            return ""  # su silenzio/rumore Whisper può ripetere il prompt (l'elenco di termini)
+            return ""  # on silence/noise Whisper can repeat the prompt (the list of terms)
         return "" if _HALLU.match(text) else text
 
 
 def split_quiet(x: np.ndarray, max_secs: float, sr: int = 16000) -> list[np.ndarray]:
-    """Taglia l'audio in pezzi ≤ max_secs, ognuno nel punto più silenzioso dell'ultimo terzo (per non spezzare parole)."""
+    """Cuts the audio into pieces ≤ max_secs, each at the quietest point of its last third (so words are not split)."""
     out, n, hop = [], int(max_secs * sr), sr // 20
     while x.size > n:
         lo = int(n * 2 / 3)
@@ -160,10 +160,10 @@ def split_quiet(x: np.ndarray, max_secs: float, sr: int = 16000) -> list[np.ndar
 
 
 class ParakeetASR:
-    """Parakeet TDT 0.6B v3 su whisper.cpp in CPU, con i pesi dell'encoder letti dal disco strato per strato.
+    """Parakeet TDT 0.6B v3 on whisper.cpp on the CPU, with the encoder weights read from disk layer by layer.
 
-    Lingua riconosciuta da solo (25 lingue europee) e nessun prompt: il vocabolario lo usa Haiku quando rivede il
-    testo. Stessa interfaccia di `ASR` (`transcribe`, `vocabulary`, `device`)."""
+    The language is detected automatically (25 European languages) and there is no prompt: Haiku uses the vocabulary
+    when it reviews the text. Same interface as `ASR` (`transcribe`, `vocabulary`, `device`)."""
 
     def __init__(self, repo_id: str, device: str = "CPU", language: str | None = None, vocabulary: str = "",
                  quiet: bool = False, threads: int = 4):
@@ -172,15 +172,15 @@ class ParakeetASR:
         self.path = ensure_parakeet(repo_id)
         self.device, self.language, self.vocabulary = "CPU", language, vocabulary
         if device != "CPU":
-            raise RuntimeError(f"Parakeet gira solo su CPU (configurato: {device})")
+            raise RuntimeError(f"Parakeet runs on the CPU only (configured: {device})")
         self.lib = native.load()
         self.h = self.lib.tq_open(self.path.encode("utf-8"), threads, 1)
         if not self.h:
-            raise RuntimeError(f"Parakeet: impossibile caricare {self.path}")
+            raise RuntimeError(f"Parakeet: cannot load {self.path}")
         if not quiet:
-            print(f"[taccuino] {repo_id.split('/')[-1]} su CPU pronto in {time.time() - t:.1f}s", flush=True)
+            print(f"[taccuino] {repo_id.split('/')[-1]} on CPU ready in {time.time() - t:.1f}s", flush=True)
 
-    MAX_SECS = 30.0  # oltre si taglia: la RAM delle attivazioni cresce con la durata
+    MAX_SECS = 30.0  # longer audio is cut: activation RAM grows with duration
 
     def transcribe(self, audio: np.ndarray) -> str:
         x = np.ascontiguousarray(audio, dtype=np.float32)
@@ -189,11 +189,11 @@ class ParakeetASR:
 
     def _one(self, x: np.ndarray) -> str:
         import ctypes
-        if x.size < 1600:  # meno di 0,1 s
+        if x.size < 1600:  # less than 0.1 s
             return ""
         r = self.lib.tq_transcribe(self.h, x.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), int(x.size))
         if r is None:
-            raise RuntimeError("Parakeet: trascrizione fallita")
+            raise RuntimeError("Parakeet: transcription failed")
         text = r.decode("utf-8", "replace").strip()
         return "" if _HALLU.match(text) else text
 
@@ -209,7 +209,7 @@ class ParakeetASR:
             pass
 
 
-# Frasi tipiche allucinate da Whisper su silenzio/rumore
+# Typical phrases Whisper hallucinates on silence/noise (Italian and English)
 _HALLU = re.compile(r"^(sottotitoli.*|sottotitolato.*|grazie (a tutti )?per (la visione|l'attenzione).*|"
                     r"thank you\.?|thanks for watching.*|[.…\s]*|♪+|you\.?)$", re.I)
 
@@ -232,7 +232,7 @@ class Diarizer:
             clustering=sherpa_onnx.FastClusteringConfig(num_clusters=num_speakers, threshold=threshold),
             min_duration_on=0.3, min_duration_off=0.5)
         if not cfg.validate():
-            raise RuntimeError("configurazione diarization non valida")
+            raise RuntimeError("invalid diarization configuration")
         self.sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
 
     def __call__(self, x: np.ndarray) -> list[Turn]:

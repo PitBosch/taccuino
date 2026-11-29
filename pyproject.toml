@@ -1,7 +1,7 @@
 [project]
 name = "taccuino"
 version = "0.1.0"
-description = "Registratore di riunioni sempre attivo: diarization + Whisper su Intel GPU/NPU, note con Claude Code"
+description = "Always-on meeting recorder: local transcription (Parakeet on CPU or Whisper on Intel GPU/NPU), notes by Claude Code"
 requires-python = ">=3.10"
 dependencies = [
   "openvino-genai==2026.4.1.0",

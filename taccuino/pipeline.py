@@ -1,4 +1,4 @@
-"""Registrazione → diarization → trascrizione → Markdown → note di Claude Code."""
+"""Recording → diarization → transcription → Markdown → Claude Code notes."""
 from __future__ import annotations
 
 import difflib
@@ -16,7 +16,10 @@ from .config import Settings
 from .engines import Diarizer, Turn, make_asr
 from .summarize import summarize
 
-MAX_TURN = 25.0  # Whisper lavora su finestre da 30 s
+MY_NOTES = "My notes"
+# text that marks the provisional note written by the live worker (the Italian one comes from older versions)
+PROVISIONAL_MARKERS = ("in progress…", "in corso…")
+MAX_TURN = 25.0  # Whisper works on 30 s windows
 
 
 @dataclass
@@ -34,7 +37,7 @@ def _merge(turns: list[Turn], gap=1.0) -> list[Turn]:
             out[-1].end = t.end
         else:
             out.append(Turn(t.start, t.end, t.speaker))
-    # spezza i turni troppo lunghi
+    # split turns that are too long
     res = []
     for t in out:
         s = t.start
@@ -46,14 +49,14 @@ def _merge(turns: list[Turn], gap=1.0) -> list[Turn]:
 
 
 def _label_map(turns: list[Turn], channel: str) -> dict[int, str]:
-    """Microfono: lo speaker con più parlato sei tu ("Io"), gli altri sono in stanza.
-    Sistema: "Speaker 1, 2, …" in ordine di prima apparizione."""
+    """Microphone: the speaker with the most speech is you ("Me"), the others are in the room.
+    System: "Speaker 1, 2, …" in order of first appearance."""
     if channel == "mic":
         tot: dict[int, float] = {}
         for t in turns:
             tot[t.speaker] = tot.get(t.speaker, 0) + t.end - t.start
         order = sorted(tot, key=tot.get, reverse=True)
-        return {spk: ("Io" if i == 0 else f"In sala {i}") for i, spk in enumerate(order)}
+        return {spk: ("Me" if i == 0 else f"In room {i}") for i, spk in enumerate(order)}
     seen: dict[int, str] = {}
     for t in turns:
         seen.setdefault(t.speaker, f"Speaker {len(seen) + 1}")
@@ -61,7 +64,7 @@ def _label_map(turns: list[Turn], channel: str) -> dict[int, str]:
 
 
 def _dedupe_echo(mic: list[Line], sys: list[Line]) -> list[Line]:
-    """Con gli altoparlanti il microfono riprende anche la call: scarta righe "doppione"."""
+    """With loudspeakers the microphone also picks up the call: drops "duplicate" lines."""
     keep = []
     for m in mic:
         dup = any(s.start < m.end + 1 and m.start < s.end + 1 and
@@ -80,12 +83,12 @@ def transcribe_recording(audio_path: Path, s: Settings, log=print) -> tuple[list
     plans: dict[str, list[tuple[Turn, str]]] = {}
     for name, ch in channels.items():
         if speech_ratio(ch, 0.006) < 0.01:
-            log(f"canale {name}: silenzio, salto")
+            log(f"channel {name}: silence, skipping")
             continue
         t = time.time()
         turns = _merge(diar(ch))
         labels = _label_map(turns, name)
-        log(f"canale {name}: {len(set(labels.values()))} speaker, {len(turns)} turni ({time.time() - t:.0f}s)")
+        log(f"channel {name}: {len(set(labels.values()))} speakers, {len(turns)} turns ({time.time() - t:.0f}s)")
         plans[name] = [(tr, labels[tr.speaker]) for tr in turns]
     del diar
     if not plans:
@@ -105,7 +108,7 @@ def transcribe_recording(audio_path: Path, s: Settings, log=print) -> tuple[list
             text = asr.transcribe(seg)
             if text:
                 lines[name].append(Line(round(tr.start, 1), round(tr.end, 1), label, text))
-    log(f"trascrizione: {time.time() - t:.0f}s per {duration:.0f}s di audio")
+    log(f"transcription: {time.time() - t:.0f}s for {duration:.0f}s of audio")
     del asr
     mic = lines.get("mic", [])
     if "sys" in lines:
@@ -136,7 +139,7 @@ def _slug(t: str) -> str:
 
 
 def user_notes_of(mdir: Path) -> str:
-    """Appunti dell'utente: la versione interpretata dal segretario se c'è, altrimenti quelli grezzi."""
+    """The user's notes: the secretary's interpreted version if there is one, otherwise the raw notes."""
     for name in ("secretary.md", "notes.txt"):
         if (mdir / name).exists() and (t := (mdir / name).read_text().strip()):
             return t
@@ -155,18 +158,18 @@ def _duration(path: Path) -> float:
 
 
 def process_meeting(mdir: Path, s: Settings, log=print) -> Path:
-    """Elabora una cartella riunione (audio.flac, meta.json, notes.txt) e scrive il Markdown."""
+    """Processes a meeting folder (audio.flac, meta.json, notes.txt) and writes the Markdown."""
     from .split import maybe_split
-    parts = maybe_split(mdir, s, log) if s.summarize else []  # call di fila nella stessa registrazione → una nota ciascuna
+    parts = maybe_split(mdir, s, log) if s.summarize else []  # back-to-back calls in one recording → one note each
     meta = json.loads((mdir / "meta.json").read_text()) if (mdir / "meta.json").exists() else {}
     audio = mdir / "audio.flac"
     if not s.final_transcribe and (mdir / "live.jsonl").exists():
-        # di default si usa la trascrizione fatta durante la call (già corretta da Haiku): niente
-        # diarization né secondo passaggio di Whisper, la nota arriva in pochi secondi
+        # by default the transcript made during the call is used (already corrected by Haiku): no
+        # diarization and no second ASR pass, the note arrives in a few seconds
         from .live import LiveTranscript
         lines = LiveTranscript(mdir, s).clean_lines()
         duration = _duration(audio) if audio.exists() else (lines[-1].end if lines else 0.0)
-        log(f"uso la trascrizione live ({len(lines)} righe)")
+        log(f"using the live transcript ({len(lines)} lines)")
     else:
         lines, duration = transcribe_recording(audio, s, log)
     (mdir / "transcript.json").write_text(json.dumps([asdict(l) for l in lines], ensure_ascii=False, indent=1))
@@ -176,69 +179,70 @@ def process_meeting(mdir: Path, s: Settings, log=print) -> Path:
 
     title, notes, folder = meta.get("title") or "", "", meta.get("folder", "")
     reason = meta.get("folder_reason", "")
-    had_folder = bool(folder)  # cartella già scelta prima di questa elaborazione (la nota può essere stata spostata a mano)
+    had_folder = bool(folder)  # folder already chosen before this run (the note may have been moved by hand)
     if s.summarize and lines and not folder:
         from .summarize import choose_folder
-        log("Claude guarda l'archivio per scegliere la cartella …")
+        log("Claude looks at the archive to choose the folder …")
         try:
             folder, reason = choose_folder(s, transcript, user_notes)
         except Exception as e:  # noqa: BLE001
-            log(f"scelta cartella: {e}")  # ripiego: la propone il riassunto
+            log(f"folder choice: {e}")  # fallback: the summary proposes it
     if s.summarize and lines:
-        log("chiedo le note a Claude Code (Haiku) …")
+        log("asking Claude Code (Haiku) for the notes …")
         try:
             t_title, t_folder, notes = summarize(s, transcript, user_notes, started, duration, meta.get("apps", []),
                                                  folder)
-            title = t_title or title  # il titolo scritto da Haiku sul contenuto vince su quello provvisorio/manuale
+            title = t_title or title  # the title Haiku wrote from the content wins over the provisional/manual one
             folder = folder or t_folder
         except Exception as e:  # noqa: BLE001
-            log(f"Claude Code non disponibile: {e}")
-            notes = f"> Note non generate: {e}\n> Rigenera con `taccuino summarize \"{mdir}\"`."
-    title = title or "Riunione"
+            log(f"Claude Code not available: {e}")
+            notes = f"> Notes not generated: {e}\n> Regenerate with `taccuino summarize \"{mdir}\"`."
+    title = title or "Meeting"
 
     md = [f"# {title}", "",
           f"*{started:%d/%m/%Y %H:%M} · {fmt_ts(duration)} · "
-          f"{', '.join(sorted({l.speaker for l in lines})) or 'nessun parlato'}*", ""]
+          f"{', '.join(sorted({l.speaker for l in lines})) or 'no speech'}*", ""]
     if reason:
-        md += [f"*Cartella `{folder or '/'}`: {reason}*", ""]
+        md += [f"*Folder `{folder or '/'}`: {reason}*", ""]
     if meta.get("split_reason"):
-        md += [f"*Registrazione divisa in più riunioni: {meta['split_reason']}*", ""]
+        md += [f"*Recording split into several meetings: {meta['split_reason']}*", ""]
     if user_notes:
-        md += ["## I miei appunti", "", user_notes, ""]
+        md += [f"## {MY_NOTES}", "", user_notes, ""]
     if notes:
         md += [notes.strip(), ""]
     live_notes = (mdir / "live_notes.md").read_text().strip() if (mdir / "live_notes.md").exists() else ""
     if live_notes:
-        md += ["## Appunti di Claude durante la riunione", "", live_notes, ""]
-    md += ["---", "", "## Transcript", "", transcript or "_(nessun parlato rilevato)_", ""]
+        md += ["## Claude's notes during the meeting", "", live_notes, ""]
+    md += ["---", "", "## Transcript", "", transcript or "_(no speech detected)_", ""]
 
-    outdir = Path(s.output_dir) / folder  # sottocartella scelta da Claude (vuota = radice)
+    outdir = Path(s.output_dir) / folder  # subfolder chosen by Claude (empty = root)
     outdir.mkdir(parents=True, exist_ok=True)
     old = meta.get("output")
     name = f"{started:%Y-%m-%d %H.%M} - {_slug(title)}.md"
     oldp = Path(old) if old and Path(old).exists() else None
-    provisional = bool(oldp) and "in corso…" in oldp.read_text()[:300]
-    # nota provvisoria del live worker → sostituita da quella finale nella cartella scelta;
-    # nota finale già esistente (rielaborazione) → stesso file, anche se l'hai spostato tu
+    head = oldp.read_text()[:300] if oldp else ""
+    provisional = any(m in head for m in PROVISIONAL_MARKERS)
+    # provisional note from the live worker → replaced by the final one in the chosen folder;
+    # final note already there (re-processing) → same file, even if you moved it
     out = oldp if oldp and not provisional and (had_folder or oldp.parent == outdir) else outdir / name
     if out == oldp and oldp.name != name and not oldp.with_name(name).exists():
-        out = oldp.with_name(name)  # rielaborazione: la nota prende il nuovo titolo restando dove l'hai messa
+        out = oldp.with_name(name)  # re-processing: the note takes the new title and stays where you put it
     out.write_text("\n".join(md))
     if oldp and oldp != out:
-        oldp.unlink()  # nota provvisoria sostituita, o file rinominato con il nuovo titolo
+        oldp.unlink()  # provisional note replaced, or file renamed with the new title
     meta.update(title=title, folder=folder, folder_reason=reason, output=str(out), processed=time.time(),
                 duration=duration)
     (mdir / "meta.json").write_text(json.dumps(meta, indent=1))
     if s.keep_audio_days == 0:
         audio.unlink(missing_ok=True)
-    log(f"scritto {out}")
-    for part in parts:  # le altre riunioni della stessa registrazione
+    log(f"written {out}")
+    for part in parts:  # the other meetings of the same recording
         process_meeting(part, s, log)
     return out
 
 
 def resummarize(mdir: Path, s: Settings, log=print) -> Path:
-    """Rigenera solo le note di Claude partendo da transcript.json (senza ritrascrivere)."""
+    """Regenerates only Claude's notes from transcript.json (without re-transcribing)."""
     meta = json.loads((mdir / "meta.json").read_text())
     lines = [Line(**d) for d in json.loads((mdir / "transcript.json").read_text())]
     transcript = transcript_text(lines)
@@ -252,9 +256,9 @@ def resummarize(mdir: Path, s: Settings, log=print) -> Path:
     head_lines = head.split("\n")
     keep = head_lines[:3]
     if user_notes:
-        keep += ["", "## I miei appunti", "", user_notes]
+        keep += ["", f"## {MY_NOTES}", "", user_notes]
     out.write_text("\n".join(keep) + "\n\n" + notes.strip() + "\n\n---\n" + tail)
-    log(f"aggiornato {out}")
+    log(f"updated {out}")
     return out
 
 

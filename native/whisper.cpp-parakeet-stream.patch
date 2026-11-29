@@ -23,12 +23,12 @@ index 0000000..b9ba5ee
 +install(TARGETS ${TARGET} LIBRARY RUNTIME)
 diff --git a/examples/taccuino-asr/taccuino-asr.cpp b/examples/taccuino-asr/taccuino-asr.cpp
 new file mode 100644
-index 0000000..7a13a6b
+index 0000000..b53620d
 --- /dev/null
 +++ b/examples/taccuino-asr/taccuino-asr.cpp
 @@ -0,0 +1,74 @@
-+// Libreria minima per Taccuino: Parakeet (whisper.cpp) chiamabile da Python con ctypes.
-+// Tre funzioni C, niente struct da passare: tq_open, tq_transcribe, tq_close.
++// Minimal library for Taccuino: Parakeet (whisper.cpp) callable from Python with ctypes.
++// Three C functions, no structs to pass: tq_open, tq_transcribe, tq_close.
 +#include "parakeet.h"
 +
 +#include <cstdlib>
@@ -53,7 +53,7 @@ index 0000000..7a13a6b
 +    }
 +}
 +
-+// stream=1: pesi dell'encoder letti dal disco strato per strato (pochi MB in RAM)
++// stream=1: encoder weights read from disk layer by layer (a few MB in RAM)
 +TQ_API void * tq_open(const char * model_path, int n_threads, int stream) {
 +#if defined(_WIN32)
 +    _putenv_s("PARAKEET_STREAM", stream ? "1" : "0");
@@ -75,7 +75,7 @@ index 0000000..7a13a6b
 +    return t;
 +}
 +
-+// audio mono 16 kHz float32; il testo resta valido fino alla chiamata successiva
++// mono 16 kHz float32 audio; the text stays valid until the next call
 +TQ_API const char * tq_transcribe(void * handle, const float * samples, int n_samples) {
 +    auto * t = (tq_ctx *) handle;
 +    if (!t || !samples || n_samples <= 0) {
@@ -102,7 +102,7 @@ index 0000000..7a13a6b
 +    }
 +}
 diff --git a/src/parakeet.cpp b/src/parakeet.cpp
-index 50dd657..437f10e 100644
+index 50dd657..068783a 100644
 --- a/src/parakeet.cpp
 +++ b/src/parakeet.cpp
 @@ -30,6 +30,207 @@
@@ -122,7 +122,7 @@ index 50dd657..437f10e 100644
 +#include <unistd.h>
 +#endif
 +
-+// accesso al file del modello per lo streaming: lettura a una posizione data, senza seek condiviso
++// model file access for streaming: read at a given offset, no shared seek
 +struct parakeet_stream_file {
 +#if defined(_WIN32)
 +    HANDLE h = INVALID_HANDLE_VALUE;
@@ -131,7 +131,7 @@ index 50dd657..437f10e 100644
 +        int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
 +        std::wstring w(n > 0 ? n : 1, L'\0');
 +        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
-+        // SEQUENTIAL_SCAN: la cache di Windows libera prima queste pagine (e resta comunque memoria disponibile)
++        // SEQUENTIAL_SCAN: the Windows cache frees these pages first (and it stays available memory anyway)
 +        h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
 +                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
 +        return h != INVALID_HANDLE_VALUE;
@@ -147,7 +147,7 @@ index 50dd657..437f10e 100644
 +        }
 +        return (long long) got;
 +    }
-+    void drop(size_t, size_t) {} // Windows non ha un equivalente per intervallo
++    void drop(size_t, size_t) {} // Windows has no per-range equivalent
 +    void close() {
 +        if (h != INVALID_HANDLE_VALUE) {
 +            CloseHandle(h);
@@ -166,7 +166,7 @@ index 50dd657..437f10e 100644
 +    }
 +    void drop(size_t off, size_t n) {
 +#if defined(POSIX_FADV_DONTNEED)
-+        posix_fadvise(fd, (off_t) off, (off_t) n, POSIX_FADV_DONTNEED); // via dalla page cache
++        posix_fadvise(fd, (off_t) off, (off_t) n, POSIX_FADV_DONTNEED); // drop from the page cache
 +#else
 +        (void) off; (void) n;
 +#endif
@@ -181,20 +181,20 @@ index 50dd657..437f10e 100644
 +};
 +
 +// ---------------------------------------------------------------------------
-+// Streaming dei pesi dell'encoder strato per strato (esperimento, attivato con PARAKEET_STREAM=1).
++// Layer-by-layer streaming of the encoder weights (enabled with PARAKEET_STREAM=1).
 +//
-+// Le grandi matrici di ogni strato conformer NON restano in RAM: ci sono due "slot" grandi
-+// quanto uno strato. Mentre la CPU calcola lo strato i (slot i%2), un thread legge dal file lo
-+// strato i+1 nell'altro slot; a fine strato i lo slot si libera e parte la lettura di i+2.
-+// Dopo ogni lettura si chiede al kernel di non tenere quei dati in cache (POSIX_FADV_DONTNEED),
-+// così i pesi non occupano RAM nemmeno come page cache.
-+// I tensori piccoli dello strato (norme, bias, conv depthwise, batch norm, attn_pos_w) restano
-+// in RAM: alcuni sono usati da operazioni che non dipendono dall'attivazione e il grafo
-+// potrebbe eseguirle prima che lo strato sia stato letto.
++// The large matrices of each conformer layer do NOT stay in RAM: there are two "slots" as large
++// as one layer. While the CPU computes layer i (slot i%2), a thread reads layer i+1 from the file
++// into the other slot; at the end of layer i its slot is freed and the read of i+2 starts.
++// After each read the kernel is asked not to keep that data in cache (POSIX_FADV_DONTNEED),
++// so the weights do not take RAM even as page cache.
++// The layer's small tensors (norms, biases, depthwise conv, batch norm, attn_pos_w) stay
++// in RAM: some are used by operations that do not depend on the activation, and the graph
++// could run them before the layer has been read.
 +// ---------------------------------------------------------------------------
 +struct parakeet_stream_rec {
 +    struct ggml_tensor * t = nullptr;
-+    size_t off    = 0; // posizione nel file
++    size_t off    = 0; // offset in the file
 +    size_t nbytes = 0;
 +};
 +
@@ -204,18 +204,18 @@ index 50dd657..437f10e 100644
 +    bool drop_cache = true;
 +    int  n_layer = 0;
 +
-+    ggml_context * ctx = nullptr;                          // metadati dei tensori in streaming
-+    std::vector<std::vector<parakeet_stream_rec>> layers;  // per strato
-+    std::map<const ggml_tensor *, std::pair<int, int>> index; // tensore -> (strato, posizione)
++    ggml_context * ctx = nullptr;                          // metadata of the streamed tensors
++    std::vector<std::vector<parakeet_stream_rec>> layers;  // per layer
++    std::map<const ggml_tensor *, std::pair<int, int>> index; // tensor -> (layer, position)
 +
 +    ggml_backend_buffer_t slot[2] = { nullptr, nullptr };
-+    int in_slot[2] = { -1, -1 };                           // quale strato è caricato in ogni slot
++    int in_slot[2] = { -1, -1 };                           // which layer is loaded in each slot
 +    std::thread th;
-+    std::vector<char> tmp;                                 // buffer di lettura (solo per slot con repack)
-+    ggml_backend_buffer_type_t buft = nullptr;             // tipo di buffer scelto per le matrici
++    std::vector<char> tmp;                                 // read buffer (only for repacked slots)
++    ggml_backend_buffer_type_t buft = nullptr;             // buffer type chosen for the matrices
 +
-+    int64_t t_io_us   = 0; // tempo passato a leggere (nel thread di lettura)
-+    int64_t t_wait_us = 0; // tempo in cui il calcolo ha aspettato la lettura
++    int64_t t_io_us   = 0; // time spent reading (in the reader thread)
++    int64_t t_wait_us = 0; // time the computation waited for the read
 +    size_t  bytes_read = 0;
 +
 +    void load_layer(int il) {
@@ -230,13 +230,13 @@ index 50dd657..437f10e 100644
 +            while (done < r.nbytes) {
 +                long long n = file.read_at(dst + done, r.nbytes - done, r.off + done);
 +                if (n <= 0) {
-+                    fprintf(stderr, "parakeet_stream: lettura fallita (strato %d)\n", il);
++                    fprintf(stderr, "parakeet_stream: read failed (layer %d)\n", il);
 +                    abort();
 +                }
 +                done += (size_t) n;
 +            }
 +            if (!direct) {
-+                ggml_backend_tensor_set(r.t, tmp.data(), 0, r.nbytes); // repack per la CPU
++                ggml_backend_tensor_set(r.t, tmp.data(), 0, r.nbytes); // repack for the CPU
 +            }
 +            if (drop_cache) {
 +                file.drop(r.off, r.nbytes);
@@ -262,7 +262,7 @@ index 50dd657..437f10e 100644
 +        }
 +    }
 +
-+    // prima di calcolare l'encoder: strato 0 pronto, strato 1 in arrivo
++    // before computing the encoder: layer 0 ready, layer 1 on its way
 +    void begin() {
 +        wait();
 +        if (in_slot[0] != 0) {
@@ -289,12 +289,12 @@ index 50dd657..437f10e 100644
 +    }
 +};
 +
-+// impostati da parakeet_init_from_file_* prima del caricamento (lo streaming richiede un file)
++// set by parakeet_init_from_file_* before loading (streaming needs a file)
 +static std::string     g_stream_path;
 +static std::ifstream * g_stream_fin = nullptr;
 +
-+// callback del grafo. L'uscita dello strato i-1 viene rinominata "enc_<i>_res" all'inizio dello strato i:
-+// quando quel nodo è calcolato lo strato i-1 è finito, il suo slot è libero e lì si carica lo strato i+1.
++// graph callback. The output of layer i-1 is renamed "enc_<i>_res" at the start of layer i:
++// when that node is computed layer i-1 is done, its slot is free and layer i+1 is loaded there.
 +static bool parakeet_stream_eval_cb(struct ggml_tensor * t, bool ask, void * user_data) {
 +    int il = -1;
 +    char tail[8] = { 0 };
@@ -304,8 +304,8 @@ index 50dd657..437f10e 100644
 +    }
 +    if (hit) {
 +        auto * st = (parakeet_stream *) user_data;
-+        st->wait();         // lo strato il deve essere pronto prima di calcolarlo
-+        st->start(il + 1);  // nello slot dello strato il-1, appena finito
++        st->wait();         // layer il must be ready before it is computed
++        st->start(il + 1);  // into the slot of layer il-1, just finished
 +    }
 +    return true;
 +}
@@ -326,7 +326,7 @@ index 50dd657..437f10e 100644
  
      model.layers.resize(n_audio_layer);
  
-+    // streaming dei pesi: solo se richiesto e se il modello viene da un file
++    // weight streaming: only if requested and if the model comes from a file
 +    auto & stream = model.stream;
 +    {
 +        const char * env = getenv("PARAKEET_STREAM");
@@ -342,11 +342,11 @@ index 50dd657..437f10e 100644
 +            stream.ctx = ggml_init(sp);
 +            stream.n_layer = n_audio_layer;
 +            stream.layers.resize(n_audio_layer);
-+            PARAKEET_LOG_INFO("%s: streaming dei pesi dell'encoder attivo (2 slot da uno strato)\n", __func__);
++            PARAKEET_LOG_INFO("%s: encoder weight streaming on (2 slots of one layer)\n", __func__);
 +        }
 +    }
 +
-+    // le grandi matrici di uno strato: in streaming non hanno memoria propria
++    // the large matrices of a layer: when streamed they have no memory of their own
 +    auto create_layer_w = [&](parakeet_tensor type, ggml_tensor * meta, int il) -> ggml_tensor * {
 +        if (!stream.enabled) {
 +            return create_tensor(type, meta, il);
@@ -428,7 +428,7 @@ index 50dd657..437f10e 100644
 +            if (wctx.model.stream.enabled) {
 +                auto it = wctx.model.stream.index.find(tensor);
 +                if (it != wctx.model.stream.index.end()) {
-+                    // in streaming: annota dove sta nel file e salta i byte
++                    // streamed: note where it is in the file and skip the bytes
 +                    auto & rec = wctx.model.stream.layers[it->second.first][it->second.second];
 +                    rec.off    = (size_t) g_stream_fin->tellg();
 +                    rec.nbytes = ggml_nbytes(tensor);
@@ -446,14 +446,14 @@ index 50dd657..437f10e 100644
          ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
      }
  
-+    // streaming: due slot grandi quanto lo strato più grande; ogni strato punta allo slot il%2
++    // streaming: two slots as large as the largest layer; each layer points to slot il%2
 +    if (wctx.model.stream.enabled) {
 +        auto & st = wctx.model.stream;
 +        ggml_backend_buffer_type_t buft = st.buft ? st.buft : ggml_backend_cpu_buffer_type();
 +        if (getenv("PARAKEET_STREAM_NOREPACK")) {
 +            buft = ggml_backend_cpu_buffer_type();
 +        }
-+        PARAKEET_LOG_INFO("%s: streaming: slot di tipo %s\n", __func__, ggml_backend_buft_name(buft));
++        PARAKEET_LOG_INFO("%s: streaming: slot type %s\n", __func__, ggml_backend_buft_name(buft));
 +        const size_t align = ggml_backend_buft_get_alignment(buft);
 +        size_t slot_size = 0;
 +        size_t streamed  = 0;
@@ -468,7 +468,7 @@ index 50dd657..437f10e 100644
 +        for (int s = 0; s < 2; ++s) {
 +            st.slot[s] = ggml_backend_buft_alloc_buffer(buft, slot_size);
 +            if (!st.slot[s]) {
-+                PARAKEET_LOG_ERROR("%s: impossibile allocare lo slot di streaming\n", __func__);
++                PARAKEET_LOG_ERROR("%s: cannot allocate the streaming slot\n", __func__);
 +                return false;
 +            }
 +            ggml_backend_buffer_set_usage(st.slot[s], GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
@@ -479,20 +479,20 @@ index 50dd657..437f10e 100644
 +            size_t off = 0;
 +            for (auto & r : st.layers[il]) {
 +                if (ggml_backend_tensor_alloc(b, r.t, base + off) != GGML_STATUS_SUCCESS) {
-+                    PARAKEET_LOG_ERROR("%s: impossibile assegnare il tensore allo slot\n", __func__);
++                    PARAKEET_LOG_ERROR("%s: cannot assign the tensor to the slot\n", __func__);
 +                    return false;
 +                }
 +                off += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, r.t), align);
 +            }
 +        }
 +        if (!st.file.open(g_stream_path)) {
-+            PARAKEET_LOG_ERROR("%s: impossibile aprire '%s' per lo streaming\n", __func__, g_stream_path.c_str());
++            PARAKEET_LOG_ERROR("%s: cannot open '%s' for streaming\n", __func__, g_stream_path.c_str());
 +            return false;
 +        }
 +        if (st.drop_cache) {
-+            st.file.drop(0, 0); // via dalla cache i byte letti al caricamento (0 = tutto il file)
++            st.file.drop(0, 0); // drop from the cache the bytes read while loading (0 = the whole file)
 +        }
-+        PARAKEET_LOG_INFO("%s: streaming: %.1f MB dell'encoder su disco, in RAM 2 slot da %.1f MB\n",
++        PARAKEET_LOG_INFO("%s: streaming: %.1f MB of the encoder on disk, 2 slots of %.1f MB in RAM\n",
 +                __func__, streamed / 1e6, slot_size / 1e6);
 +    }
 +
@@ -503,7 +503,7 @@ index 50dd657..437f10e 100644
  
          cur = ggml_norm(ctx0, cur, hparams.eps);
          cur = ggml_add(ctx0, ggml_mul(ctx0, cur, layer.norm_out_w), layer.norm_out_b);
-+        ggml_format_name(cur, "enc_%d_out", il); // usato dallo streaming dei pesi
++        ggml_format_name(cur, "enc_%d_out", il); // used by weight streaming
      }
  
      ggml_set_name(cur, "encoder_out");
@@ -549,7 +549,7 @@ index 50dd657..437f10e 100644
      PARAKEET_LOG_INFO("%s:     load time = %8.2f ms\n", __func__, ctx->t_load_us / 1000.0f);
 +    if (ctx->model.stream.enabled) {
 +        const auto & st = ctx->model.stream;
-+        PARAKEET_LOG_INFO("%s:   stream io = %8.2f ms (attesa del calcolo %8.2f ms), %.1f MB letti\n", __func__,
++        PARAKEET_LOG_INFO("%s:   stream io = %8.2f ms (compute waited %8.2f ms), %.1f MB read\n", __func__,
 +                st.t_io_us / 1000.0f, st.t_wait_us / 1000.0f, st.bytes_read / 1e6);
 +    }
      if (ctx->state != nullptr) {

@@ -1,4 +1,4 @@
-"""Linux: quali app stanno usando il microfono, via PipeWire (`pw-dump`)."""
+"""Linux: which apps are using the microphone, via PipeWire (`pw-dump`)."""
 from __future__ import annotations
 
 import json
@@ -24,7 +24,7 @@ def users_from_objects(objs: list[dict], ignore_apps: list[str], ignore_pids: se
         p = info.get("props") or {}
         if p.get("media.class") != "Stream/Input/Audio":
             continue
-        # stream che registrano l'audio di sistema (monitor), non il microfono
+        # streams recording system audio (monitors), not the microphone
         if str(p.get("stream.capture.sink", "")).lower() == "true":
             continue
         app = str(p.get("application.name") or p.get("node.name") or "?")

@@ -1,35 +1,38 @@
-# Installazione di Taccuino con Claude Code
+# Installing Taccuino with Claude Code
 
-Questo file è una procedura per **Claude Code**. L'utente ti ha chiesto di installare Taccuino su questa macchina:
-segui i passi nell'ordine, **verifica ogni passo prima di passare al successivo**, e non dichiarare "fatto" finché
-l'ultimo controllo non è passato. Se un passo fallisce due volte, fermati e spiega all'utente cosa hai provato.
+This file is a procedure for **Claude Code**. The user asked you to install Taccuino on this machine:
+follow the steps in order, **verify each step before moving on to the next**, and do not say "done" until
+the last check has passed. If a step fails twice, stop and explain to the user what you tried.
 
-## Regole
+## Rules
 
-- Parla all'utente in italiano. Lavora nella cartella di questo repo (quella con `pyproject.toml`).
-- **Non scaricare ciò che non serve**: Whisper sì; i modelli di diarization solo se l'utente li vuole
-  (`final_transcribe`). Il modello Whisper pesa ~830 MB: dillo prima di scaricare se la connessione è lenta.
-- **Chiedi all'utente** (una volta, tutte insieme) prima di cominciare: dove vuole le note (`output_dir`, può essere un
-  vault Obsidian) e se vuole il servizio all'accesso. Il resto lo decidi tu.
-- Non modificare impostazioni che l'utente ha già in `config.json`: `taccuino setup` non lo fa, non farlo a mano.
-- Non fare `git push` né modificare il repo: stai installando, non sviluppando.
-- Non lanciare test nel browser. Non registrare audio senza dirlo all'utente (la prova finale lo richiede: chiedi).
+- Speak to the user in their language. Work in the folder of this repo (the one with `pyproject.toml`).
+- **Do not download what is not needed**: the ASR model yes; the diarization models only if the user wants them
+  (`final_transcribe`). The Parakeet model is ~340 MB (Whisper turbo ~830 MB): say so before downloading on a slow
+  connection.
+- **Ask the user** (once, all together) before starting: where they want the notes (`output_dir`, it can be an
+  Obsidian vault) and whether they want the service at login. You decide the rest.
+- Do not change settings the user already has in `config.json`: `taccuino setup` does not, do not do it by hand.
+- Do not `git push` or modify the repo: you are installing, not developing.
+- Do not run browser tests. Do not record audio without telling the user (the final test needs it: ask).
 
-## 1. Capisci la macchina
+## 1. Understand the machine
 
 ```bash
-python --version        # serve ≥ 3.10 (consigliato 3.12)
+python --version        # needs ≥ 3.10 (3.12 recommended)
 ```
 
-- **Windows** → PowerShell. Prerequisiti: `winget install Python.Python.3.12`, `winget install Gyan.FFmpeg`,
-  `setx PYTHONUTF8 1` (poi serve una nuova shell: nelle chiamate successive usa `$env:PYTHONUTF8=1`).
-- **Linux** → bash. Prerequisiti: PipeWire con pipewire-pulse, `ffmpeg`, `python3-venv`.
-- In ogni caso serve **Claude Code autenticato**: `claude -p "ciao"` deve rispondere. Se non risponde, chiedi
-  all'utente di fare il login (`! claude` nel prompt) e riprova.
+- **Windows** → PowerShell. Prerequisites: `winget install Python.Python.3.12`, `winget install Gyan.FFmpeg`,
+  `winget install Git.Git Kitware.CMake`, Visual Studio Build Tools with the "Desktop development with C++" workload,
+  `setx PYTHONUTF8 1` (then a new shell is needed: in the following calls use `$env:PYTHONUTF8=1`).
+- **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`, `cmake`, `g++`.
+- In any case an **authenticated Claude Code** is needed: `claude -p "hello"` must answer. If it does not, ask
+  the user to log in (`! claude` in the prompt) and try again.
 
-Controlla: `ffmpeg -version` e `ffprobe -version` funzionano. Altrimenti installali e riapri la shell.
+Check: `ffmpeg -version`, `ffprobe -version`, `git --version` and `cmake --version` work. Otherwise install them and
+reopen the shell.
 
-## 2. Ambiente e pacchetto
+## 2. Environment and package
 
 ```bash
 # Windows                                  # Linux
@@ -37,62 +40,66 @@ py -3.12 -m venv .venv                     python3 -m venv .venv
 .venv\Scripts\pip install -e .             .venv/bin/pip install -e .
 ```
 
-Controllo: `.venv/Scripts/taccuino --help` (Windows) o `.venv/bin/taccuino --help` (Linux) stampa i comandi.
-L'installazione scarica OpenVINO e sherpa-onnx: può richiedere qualche minuto.
+Check: `.venv/Scripts/taccuino --help` (Windows) or `.venv/bin/taccuino --help` (Linux) prints the commands.
+The installation downloads OpenVINO and sherpa-onnx: it can take a few minutes.
 
-## 3. Diagnosi
+## 3. Diagnosis
 
 ```bash
 taccuino doctor
 ```
 
-(usa il percorso completo dell'eseguibile nel venv se `taccuino` non è nel PATH). Leggi ogni riga:
+(use the full path of the executable in the venv if `taccuino` is not in the PATH). Read every line:
 
-| riga | se ✗ |
+| line | if ✗ |
 |---|---|
-| `OpenVINO` | deve elencare almeno `CPU`; `GPU` è quella che serve. Senza GPU Intel si userà la CPU con un modello piccolo. Su Linux: `sudo usermod -aG render $USER` e nuova sessione. |
-| `ffmpeg` / `ffprobe` | installali (passo 1) |
-| `Claude Code` | login (passo 1) |
-| `modello …` e `daemon` | normali ora: si sistemano al passo 4 |
+| `ffmpeg` / `ffprobe` | install them (step 1) |
+| `Claude Code` | log in (step 1) |
+| `model …`, `Parakeet library` and `daemon` | normal now: fixed in step 4 |
+| `OpenVINO` | only blocks with a Whisper profile; with Parakeet it is informative (`·`) |
 
-`·` sono informazioni, non problemi. Non passare al passo 4 con altre ✗.
+`·` are information, not problems. Do not move to step 4 with other ✗.
 
-## 4. Configurazione, modello e servizio
+## 4. Configuration, model and service
 
 ```bash
-taccuino setup --yes --download --service --output-dir "<cartella scelta dall'utente>"
+taccuino setup --yes --download --service --output-dir "<folder chosen by the user>"
 ```
 
-Ometti `--output-dir` se l'utente accetta il default (`Documenti/Taccuino`) e `--service` se non lo vuole.
-`setup` sceglie profilo e modello in base a RAM e dispositivi e **te lo scrive**: riportalo all'utente. Regole:
+Leave out `--output-dir` if the user accepts the default (`Documents/Taccuino`) and `--service` if they do not want it.
+`setup` configures the `parakeet` profile, **builds the Parakeet library** (git + cmake + compiler, a few minutes) and
+downloads the model; report what it prints to the user.
 
-- GPU Intel + ≥ 12 GB di RAM → `xe` + `turbo-int8`; 8–12 GB → `turbo-int4`; meno → `small-int8`; senza GPU → `cpu`.
-- **L'NPU non viene mai scelta da sola** (instabile in call lunghe). Se l'utente la vuole: `--profile npu`.
-- Le soglie di RAM sono euristiche, non misurate. Se la macchina è stretta, suggerisci `scripts/bench_asr.py`.
+- If the build fails and cannot be fixed (missing compiler, unsupported CPU), Whisper is the alternative:
+  `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu`. The model is then picked from the RAM
+  (heuristic thresholds, not measured: suggest `scripts/bench_asr.py` on tight machines).
+- **The NPU is never picked automatically** (unstable in long calls). If the user wants it: `--profile npu`.
 
-Controllo: `taccuino doctor` ora deve mostrare ✓ su modello e su `daemon: attivo` (se hai installato il servizio).
+Check: `taccuino doctor` must now show ✓ on the model, on the Parakeet library and on `daemon: running` (if you
+installed the service).
 
-## 5. Prova (chiedi il permesso: registra audio)
+## 5. Test (ask for permission: it records audio)
 
-1. `taccuino status` → "in ascolto".
-2. `taccuino start "prova"`; chiedi all'utente di parlare ~30 secondi (anche con un video che suona, per il canale di
-   sistema); poi `taccuino stop`. Con registrazioni < 60 s e non manuali il daemon scarta: questa è manuale, non si scarta.
-3. Attendi la nota (1–3 minuti: Haiku): deve comparire un `.md` in `output_dir`. Se non compare, leggi il log del daemon
+1. `taccuino status` → "○ listening, no meeting".
+2. `taccuino start "test"`; ask the user to speak for ~30 seconds (also with a video playing, for the system
+   channel); then `taccuino stop`. Recordings < 60 s that are not manual are discarded: this one is manual, it is kept.
+3. Wait for the note (1–3 minutes: Haiku): a `.md` must appear in `output_dir`. If it does not, read the daemon log
    (Windows: `%LOCALAPPDATA%\taccuino\daemon.log`; Linux: `journalctl --user -u taccuino`).
-4. Facoltativo: apri una call (Teams/Meet) e verifica che `taccuino status` dica "registrazione in corso".
+4. Optional: open a call (Teams/Meet) and check that `taccuino status` says "● recording".
 
-## 6. Riepilogo all'utente
+## 6. Summary for the user
 
-Scrivi: sistema e hardware rilevati, profilo/modello scelti e perché, dove stanno note e dati, come aprire la console
-(`taccuino`), e **ciò che non hai verificato** (ad esempio la call vera, l'NPU, il servizio dopo un riavvio).
+Write: detected system and hardware, chosen profile/model and why, where notes and data are, how to open the console
+(`taccuino`), and **what you did not verify** (for example a real call, the NPU, the service after a reboot).
 
-## Problemi noti
+## Known problems
 
-- **Windows**: `taccuino` non riconosciuto in PowerShell → usa il percorso completo di `.venv\Scripts\taccuino.exe` o
-  aggiungi la funzione al profilo (vedi `docs/windows/README.md`; PowerShell 5.1 e 7 hanno profili diversi).
-  `schtasks` negato senza amministratore → c'è già il ripiego automatico. Accenti rovinati → `PYTHONUTF8`.
-- **Audio di sistema assente** (solo il microfono nella nota): Teams/Meet usa un dispositivo diverso dal predefinito;
-  vedi `taccuino devices` e `taccuino config system_source`.
-- **RAM alta**: un solo Whisper alla volta è in memoria; ~1–2 GB con `turbo-int8`. Prova `--model turbo-int4` (da verificare).
-- **Linux**: l'integrazione audio/systemd non è stata riprovata su una macchina Linux reale dopo la ristrutturazione
-  (`docs/linux/README.md`): se un passo fallisce, riporta l'errore esatto all'utente.
+- **Windows**: `taccuino` not recognised in PowerShell → use the full path of `.venv\Scripts\taccuino.exe` or
+  add the function to the profile (see `docs/windows/README.md`; PowerShell 5.1 and 7 have different profiles).
+  `schtasks` denied without administrator → there is already an automatic fallback. Broken accents → `PYTHONUTF8`.
+  The Parakeet build on Windows has never been run: if it fails, report the exact error and fall back to Whisper.
+- **No system audio** (only the microphone in the note): Teams/Meet uses a device other than the default;
+  see `taccuino devices` and `taccuino config system_source`.
+- **High RAM**: only one model at a time is in memory; Parakeet ~230 MB, Whisper `turbo-int8` ~1–2 GB.
+- **Linux**: audio/systemd integration is covered only partially by the tests (`docs/linux/README.md`): if a step
+  fails, report the exact error to the user.

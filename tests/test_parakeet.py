@@ -1,4 +1,4 @@
-"""Parakeet: scelta del motore dal modello configurato, taglio dell'audio lungo nei punti di silenzio."""
+"""Parakeet: engine chosen from the configured model, long audio cut at quiet points."""
 import unittest
 from unittest import mock
 
@@ -9,35 +9,35 @@ from taccuino.config import ASR_MODELS, ASR_PROFILES, is_parakeet
 from taccuino.engines import split_quiet
 
 
-class TestModello(unittest.TestCase):
-    def test_riconosce_parakeet(self):
+class TestModel(unittest.TestCase):
+    def test_recognises_parakeet(self):
         self.assertTrue(is_parakeet(ASR_MODELS["parakeet-q4"]))
         self.assertTrue(is_parakeet(ASR_PROFILES["parakeet"][0]))
         self.assertFalse(is_parakeet(ASR_MODELS["turbo-int8"]))
 
-    def test_make_asr_sceglie_il_motore(self):
+    def test_make_asr_picks_the_engine(self):
         with mock.patch.object(engines, "ParakeetASR") as pk, mock.patch.object(engines, "ASR") as ov:
             engines.make_asr(*ASR_PROFILES["parakeet"], language="it")
             engines.make_asr(*ASR_PROFILES["xe"], language="it")
         self.assertEqual(pk.call_count, 1)
         self.assertEqual(ov.call_count, 1)
 
-    def test_libreria_mancante_dice_come_compilarla(self):
+    def test_missing_library_says_how_to_build_it(self):
         from taccuino import native
         from pathlib import Path
         with self.assertRaisesRegex(RuntimeError, "parakeet-build"):
-            native.load(Path("/non/esiste/libtaccuino-asr"))
+            native.load(Path("/does/not/exist/libtaccuino-asr"))
 
 
-class TestTaglio(unittest.TestCase):
-    def test_audio_corto_resta_intero(self):
+class TestSplitQuiet(unittest.TestCase):
+    def test_short_audio_stays_whole(self):
         x = np.ones(16000 * 10, dtype=np.float32)
         self.assertEqual(len(split_quiet(x, 30)), 1)
 
-    def test_taglia_nel_silenzio(self):
+    def test_cuts_in_the_silence(self):
         sr = 16000
         x = np.random.default_rng(0).normal(0, 0.3, sr * 70).astype(np.float32)
-        x[int(25.0 * sr):int(25.5 * sr)] = 0  # pausa a 25 s, nell'ultimo terzo della finestra da 30 s
+        x[int(25.0 * sr):int(25.5 * sr)] = 0  # pause at 25 s, in the last third of the 30 s window
         parts = split_quiet(x, 30)
         self.assertEqual(sum(len(p) for p in parts), len(x))
         self.assertTrue(all(len(p) <= 30 * sr for p in parts))

@@ -1,11 +1,12 @@
-"""Impostazioni e percorsi.
+"""Settings and paths.
 
-Profili ASR (Whisper via OpenVINO):
-  - "xe"  : Intel Iris Xe / Arc iGPU (default)
-  - "npu" : Intel Core Ultra con NPU: la trascrizione non occupa la GPU
-  - "cpu" : fallback
-La diarization gira sempre su CPU (sherpa-onnx, leggera).
-I riassunti li scrive Claude Code (`claude -p`), sempre con Haiku.
+ASR profiles:
+  - "parakeet": Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM)
+  - "xe"      : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU (default)
+  - "npu"     : Whisper on an Intel Core Ultra NPU: transcription does not use the GPU
+  - "cpu"     : Whisper small on the CPU
+Diarization always runs on the CPU (sherpa-onnx, lightweight).
+Summaries are written by Claude Code (`claude -p`), always with Haiku.
 """
 from __future__ import annotations
 
@@ -25,16 +26,16 @@ STATE_PATH = DATA_DIR / "state.json"
 CONTROL_PATH = DATA_DIR / "control"
 
 ASR_PROFILES = {
-    "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, pesi letti dal disco: ~200 MB di RAM
+    "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~230 MB of RAM
     "xe": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "GPU"),
     "npu": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "NPU"),
     "cpu": ("OpenVINO/whisper-small-int8-ov", "CPU"),
 }
 
-# Modelli Whisper OpenVINO scelti da `taccuino setup --model` (repo reali su Hugging Face). Dal più preciso al più leggero.
-# La RAM non è stata misurata per tutti: solo turbo-int8 (≈ 1-2 GB con il modello caricato).
+# Models picked by `taccuino setup --model` (real Hugging Face repos). Whisper ones from most accurate to lightest.
+# RAM was not measured for all of them: only parakeet-q4 (~230 MB) and turbo-int8 (~1-2 GB with the model loaded).
 ASR_MODELS = {
-    "parakeet-q4": "ggml-org/parakeet-tdt-0.6b-v3-q4_0",  # non Whisper: Parakeet su whisper.cpp (CPU)
+    "parakeet-q4": "ggml-org/parakeet-tdt-0.6b-v3-q4_0",  # not Whisper: Parakeet on whisper.cpp (CPU)
     "turbo-int8": "OpenVINO/whisper-large-v3-turbo-int8-ov",
     "turbo-int4": "OpenVINO/whisper-large-v3-turbo-int4-ov",
     "small-int8": "OpenVINO/whisper-small-int8-ov",
@@ -58,63 +59,63 @@ def _default_output_dir() -> str:
 
 @dataclass
 class Settings:
-    profile: str = "xe"
-    # None = rilevamento automatico; "it" / "en" per forzare la lingua
+    profile: str = "parakeet"
+    # None = automatic detection; "it" / "en" to force the language
     language: str | None = "it"
     mic_source: str = "default"
     system_source: str = "@DEFAULT_MONITOR@"
     output_dir: str = field(default_factory=_default_output_dir)
-    # sottocartelle dell'archivio dove Claude non deve mai archiviare note (es. cartelle di servizio di un vault)
+    # archive subfolders where Claude must never file notes (e.g. a vault's service folders)
     exclude_folders: list = field(default_factory=list)
 
-    # --- rilevamento automatico delle riunioni ---
+    # --- automatic meeting detection ---
     auto_detect: bool = True
-    # app che tengono il microfono aperto ma non sono riunioni (nome binario o application.name)
+    # apps that keep the microphone open but are not meetings (binary name or application.name)
     ignore_apps: list = field(default_factory=lambda: ["ffmpeg", "pw-record", "parecord", "arecord",
                                                        "easyeffects", "obs", "speech-dispatcher"])
-    start_delay: float = 5.0    # secondi di microfono in uso prima di iniziare
-    stop_delay: float = 20.0    # secondi di microfono libero prima di chiudere
-    min_meeting_seconds: float = 60.0  # registrazioni più corte vengono scartate
+    start_delay: float = 5.0    # seconds of microphone in use before starting
+    stop_delay: float = 20.0    # seconds of free microphone before closing
+    min_meeting_seconds: float = 60.0  # shorter recordings are discarded
 
     # --- diarization ---
-    num_speakers: int = -1        # -1 = automatico
-    cluster_threshold: float = 0.6  # più alto = meno speaker
+    num_speakers: int = -1        # -1 = automatic
+    cluster_threshold: float = 0.6  # higher = fewer speakers
 
     # --- Claude Code ---
     summarize: bool = True
     claude_bin: str = field(default_factory=lambda: shutil.which("claude") or str(
         Path.home() / ".local/bin" / platforms.claude_exe_name))
-    claude_extra_prompt: str = ""    # istruzioni aggiuntive (es. "usa sempre l'inglese")
+    claude_extra_prompt: str = ""    # extra instructions (e.g. "always write in English")
 
-    # --- durante la call ---
-    live_transcribe: bool = True     # trascrizione in streaming durante la call (processo separato)
-    live_clean_seconds: float = 900.0  # ogni quanto Haiku corregge le frasi trascritte (0 = solo a fine call)
-    live_notes_minutes: float = 15.0  # ogni quanti minuti Claude aggiunge appunti alla nota (0 = mai)
-    # a fine call: False = nota dalla trascrizione live (veloce, niente GPU); True = ritrascrive tutto con
-    # diarization (speaker separati, più preciso, qualche minuto di GPU)
+    # --- during the call ---
+    live_transcribe: bool = True     # streaming transcription during the call (separate process)
+    live_clean_seconds: float = 900.0  # how often Haiku corrects the transcribed lines (0 = only at the end)
+    live_notes_minutes: float = 15.0  # every how many minutes Claude adds notes to the meeting note (0 = never)
+    # at the end of the call: False = note from the live transcript (fast, no GPU); True = re-transcribe everything
+    # with diarization (separate speakers, more accurate, a few minutes of GPU)
     final_transcribe: bool = False
-    # voci distinte sul canale Call nel live ("Call A", "Call B", …; Haiku dà loro un nome se si capisce dal testo)
+    # distinct voices on the Call channel in the live view ("Call A", "Call B", …; Haiku names them when the text says)
     live_speakers: bool = True
-    # similarità coseno minima per dire "stessa voce" (più alto = più voci); da calibrare su call vere
+    # minimum cosine similarity to call two lines "the same voice" (higher = more voices); calibrate on real calls
     speaker_threshold: float = 0.55
 
-    # --- Jira (tramite il connettore Atlassian di Claude Code) ---
-    jira_project: str = ""          # chiave del progetto (vuoto = il tuo progetto personale)
+    # --- Jira (through Claude Code's Atlassian connector) ---
+    jira_project: str = ""          # project key (empty = your personal project)
     jira_issue_type: str = "Task"
-    jira_mcp: str = ""              # nome del connettore in `claude mcp list` (vuoto = trovato da solo)
-    jira_url: str = ""              # sito Atlassian, solo se ne hai più di uno
+    jira_mcp: str = ""              # connector name in `claude mcp list` (empty = found automatically)
+    jira_url: str = ""              # Atlassian site, only if you have more than one
 
-    keep_audio_days: int = 14  # 0 = cancella l'audio dopo l'elaborazione
+    keep_audio_days: int = 14  # 0 = delete the audio after processing
 
-    # --- più riunioni nella stessa registrazione (call di fila, microfono mai rilasciato) ---
-    auto_split: bool = True        # a fine registrazione Haiku controlla se contiene più riunioni e le divide
-    split_min_minutes: float = 40.0  # sotto questa durata non controlla (costa una chiamata a Haiku)
+    # --- several meetings in one recording (back-to-back calls, microphone never released) ---
+    auto_split: bool = True        # at the end of a recording Haiku checks whether it holds several meetings and splits it
+    split_min_minutes: float = 40.0  # below this length no check is made (it costs a Haiku call)
 
-    # --- trascrizione ---
-    asr_model: str | None = None  # override del modello del profilo (repo Hugging Face OpenVINO)
-    vocabulary: str = ""  # termini scritti a mano; si sommano a quelli presi dal vault Obsidian
-    vault_path: str = ""  # vault Obsidian per il vocabolario (vuoto = cercato da solo)
-    vocab_refresh_days: float = 7.0  # ogni quanti giorni il daemon rigenera il vocabolario (0 = mai)  # nomi/termini ricorrenti, es. "Paolino, Floripa, Kubernetes"
+    # --- transcription ---
+    asr_model: str | None = None  # overrides the profile's model (Hugging Face repo)
+    vocabulary: str = ""  # recurring names/terms written by hand, e.g. "Kubernetes, Grafana"; added to the vault ones
+    vault_path: str = ""  # Obsidian vault used for the vocabulary (empty = found automatically)
+    vocab_refresh_days: float = 7.0  # every how many days the daemon rebuilds the vocabulary (0 = never)
 
     @property
     def asr(self) -> tuple[str, str]:
@@ -131,7 +132,7 @@ def load_settings() -> Settings:
     if env := os.environ.get("TACCUINO_PROFILE"):
         s.profile = env
     if s.profile not in ASR_PROFILES:
-        raise SystemExit(f"Profilo sconosciuto {s.profile!r}. Disponibili: {', '.join(ASR_PROFILES)}")
+        raise SystemExit(f"Unknown profile {s.profile!r}. Available: {', '.join(ASR_PROFILES)}")
     return s
 
 

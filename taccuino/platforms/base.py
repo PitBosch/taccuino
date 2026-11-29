@@ -1,4 +1,4 @@
-"""Tipi condivisi dalle implementazioni per sistema operativo."""
+"""Types shared by the per-OS implementations."""
 from __future__ import annotations
 
 from dataclasses import dataclass
