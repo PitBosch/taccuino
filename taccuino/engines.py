@@ -159,26 +159,62 @@ def split_quiet(x: np.ndarray, max_secs: float, sr: int = 16000) -> list[np.ndar
     return out
 
 
+# Logit bonus for the tokens of the vocabulary terms (continuations of a term being matched get double). Not
+# measured in general: chosen on real calls, see tests/test_parakeet.py and docs/reference.md.
+HOTWORD_BOOST = 1.5
+
+
+def parakeet_languages(language: str | None) -> str:
+    """Languages Parakeet may write: the meeting's one plus English (technical terms, calls with foreigners)."""
+    return ",".join(dict.fromkeys([language, "en"])) if language else ""
+
+
+def hotwords(text: str) -> list[str]:
+    """Terms of the vocabulary (comma or newline separated), without duplicates and without very short ones."""
+    return [w for w in dict.fromkeys(t.strip() for t in re.split(r"[,\n]", text or "")) if len(w) >= 3]
+
+
 class ParakeetASR:
     """Parakeet TDT 0.6B v3 on whisper.cpp on the CPU, with the encoder weights read from disk layer by layer.
 
-    The language is detected automatically (25 European languages) and there is no prompt: Haiku uses the vocabulary
-    when it reviews the text. Same interface as `ASR` (`transcribe`, `vocabulary`, `device`)."""
+    The model has no language input: it guesses the language of every sentence and sometimes gets it wrong (Portuguese
+    or Swedish words in Italian speech). `languages` ("it,en") removes from the decoder the tokens of other languages,
+    and `vocabulary` (names and terms, comma or newline separated) gives their tokens a bonus in the decoder, so that
+    "Salesorg" wins over "Sensor". Same interface as `ASR` (`transcribe`, `vocabulary`, `device`)."""
 
     def __init__(self, repo_id: str, device: str = "CPU", language: str | None = None, vocabulary: str = "",
-                 quiet: bool = False, threads: int = 4):
+                 quiet: bool = False, threads: int = 4, languages: str | None = None):
         from . import native
         t = time.time()
         self.path = ensure_parakeet(repo_id)
-        self.device, self.language, self.vocabulary = "CPU", language, vocabulary
+        self.device, self.language = "CPU", language
         if device != "CPU":
             raise RuntimeError(f"Parakeet runs on the CPU only (configured: {device})")
         self.lib = native.load()
         self.h = self.lib.tq_open(self.path.encode("utf-8"), threads, 1)
         if not self.h:
             raise RuntimeError(f"Parakeet: cannot load {self.path}")
+        self.languages = parakeet_languages(language) if languages is None else languages
+        if hasattr(self.lib, "tq_set_languages"):
+            self.lib.tq_set_languages(self.h, self.languages.encode())
+        elif not quiet:
+            print("[taccuino] the Parakeet library is old (no language restriction or hotwords): "
+                  "run `taccuino parakeet-build`", flush=True)
+        self.vocabulary = vocabulary
         if not quiet:
             print(f"[taccuino] {repo_id.split('/')[-1]} on CPU ready in {time.time() - t:.1f}s", flush=True)
+
+    @property
+    def vocabulary(self) -> str:
+        return self._vocabulary
+
+    @vocabulary.setter
+    def vocabulary(self, text: str) -> None:
+        """Also called by the live transcript when the meeting's folder (and so its vocabulary) becomes known."""
+        self._vocabulary = text or ""
+        if getattr(self, "h", None) and hasattr(self.lib, "tq_set_hotwords"):
+            words = "\n".join(hotwords(self._vocabulary))
+            self.lib.tq_set_hotwords(self.h, words.encode("utf-8"), HOTWORD_BOOST if words else 0.0)
 
     MAX_SECS = 30.0  # longer audio is cut: activation RAM grows with duration
 
