@@ -26,7 +26,7 @@ for usage `README.md` and `docs/`.
 | `summarize.py` | `run_claude`, note prompt, `choose_folder`, `existing_folders` |
 | `split.py` | splitting recordings that hold several meetings (Haiku, manual, live) |
 | `engines.py` | `make_asr` → `ASR` (OpenVINO, retry on lost device) or `ParakeetASR`; `Diarizer` |
-| `native.py`, `native/` | `taccuino parakeet-build`: whisper.cpp at the pinned commit + patch (weight streaming, `taccuino-asr` library) |
+| `native.py`, `native/` | `taccuino parakeet-build`: whisper.cpp at the pinned commit + patch (weight streaming, language restriction and vocabulary bonus in the decoder, `taccuino-asr` library) |
 | `vocab.py` | vocabulary from the vault + per-project `Vocabulary.md` (`prompt_text`) |
 | `setup_wizard.py` | `taccuino doctor` and `taccuino setup` |
 | `config.py` | `Settings`, profiles and model catalogue (`ASR_PROFILES`, `ASR_MODELS`) |
