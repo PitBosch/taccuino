@@ -65,8 +65,8 @@ check with `claude mcp list`). Options: `jira_project`, `jira_issue_type`.
 
 ## Vocabularies
 
-Two sources, used by Whisper (short prompt), by Haiku's corrections (live and final, also with Parakeet), by the
-secretary and by the final notes:
+Two sources, used by Whisper (short prompt), by Parakeet (bonus in the decoder, see below), by Haiku's corrections
+(live and final), by the secretary and by the final notes:
 
 1. **From the Obsidian vault** (global): `taccuino vocabulary` has Haiku compile people, projects, companies, acronyms
    and jargon from the vault, found automatically (or `vault_path`; if the notes already go into a vault, that is the
@@ -131,7 +131,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 |---|---|---|
 | `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `xe` (Intel GPU), `npu`, `cpu` (Whisper on the CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
-| `language` | `it` | Whisper only (Parakeet detects the language): `en`, or `auto` (not recommended: Whisper hallucinates in English on silence) |
+| `language` | `it` | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
 | `exclude_folders` | `[]` | subfolders where Claude never files anything |
 | `vocabulary`, `vault_path`, `vocab_refresh_days` | — / auto / 7 | see Vocabularies |
@@ -152,8 +152,24 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 Parakeet TDT 0.6B v3 (NVIDIA, 25 European languages, language detected automatically) on whisper.cpp on the **CPU**,
 with our own patch (`native/`): the large encoder matrices do not stay in RAM but are read from the file layer by
-layer, while the previous layer is being computed (2 slots of ~14 MB). It has no prompt: Haiku uses the vocabulary
-when it reviews the text (live correction and final note).
+layer, while the previous layer is being computed (2 slots of ~14 MB).
+
+The model has no language input and no prompt: it guesses the language of every sentence, and in Italian speech it
+sometimes writes Portuguese or Swedish words ("Não creio"). Two changes in the decoder of our patch (not in upstream
+whisper.cpp) compensate for it, both applied to the logits of every frame:
+
+- **Languages**: the tokens that need letters of other languages (ã, õ, å, ö, ñ, ç…) are excluded; only the meeting's
+  `language` and English are allowed. English words without accents are *not* excluded, so English-looking mistakes
+  remain (Haiku's correction handles them). Supported: `it`, `en`; other languages: no restriction.
+- **Vocabulary**: the terms (project ones first, then the vault's, as for Whisper) are tokenised and their tokens get
+  a bonus (`HOTWORD_BOOST` = 1.5 logits, double for the continuation of a term being matched). Measured on one call
+  of 20 min (38 segments checked by eye, no reference transcript): at 1.5 "salts org" became "sales org", "selva
+  organization" became "sales organization", "sall" became "SAL"; no clear regression, only a few noise or English-garble segments turned into other garble.
+  At 3.0 the decoder
+  invented words from the vocabulary ("Dynami", "COM."). A term is only reached if the model already hears something
+  close: "UPN" written as "UP" was not recovered.
+
+After changing the patch run `taccuino parakeet-build` (an old library works, without these two features).
 
 ```
 taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
@@ -162,7 +178,7 @@ taccuino download                     # ggml q4_0 model, ~340 MB on disk
 ```
 
 Linux: `sudo apt install git cmake g++`. Windows: Git, CMake and Visual Studio Build Tools (C++); the build on
-Windows **has not been tried yet**. Measured on i5-1145G7, 120 Italian FLEURS sentences and 60 live clips of 1–12 s:
+Windows was run with Visual Studio Build Tools and CMake 4.4 (December 2026). Measured on i5-1145G7, 120 Italian FLEURS sentences and 60 live clips of 1–12 s:
 
 | | WER | mean live latency | RAM (whole process) |
 |---|---|---|---|
