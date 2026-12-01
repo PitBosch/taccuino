@@ -4,7 +4,9 @@ The library is built from the official whisper.cpp sources, at the commit pinned
 with the patch `native/whisper.cpp-parakeet-stream.patch`, which adds:
   - encoder weight streaming: the large matrices of each layer are read from the file while the previous layer
     is being computed (2 slots of ~14 MB in RAM instead of ~330 MB);
-  - `taccuino-asr`, a library with three C functions (tq_open, tq_transcribe, tq_close) called from Python.
+  - `taccuino-asr`, a library with a few C functions (tq_open, tq_transcribe, tq_close, tq_set_languages,
+    tq_set_hotwords) called from Python;
+  - language restriction and hotword boosting in the decoder (the model cannot be told the language).
 Requires git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows). CPU with AVX2/AVX512.
 """
 from __future__ import annotations
@@ -78,4 +80,10 @@ def load(path: Path | None = None) -> ctypes.CDLL:
     lib.tq_transcribe.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int]
     lib.tq_close.restype = None
     lib.tq_close.argtypes = [ctypes.c_void_p]
+    # language restriction and hotwords: absent in libraries built before they existed (taccuino parakeet-build)
+    if hasattr(lib, "tq_set_languages"):
+        lib.tq_set_languages.restype = ctypes.c_int
+        lib.tq_set_languages.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.tq_set_hotwords.restype = ctypes.c_int
+        lib.tq_set_hotwords.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
     return lib

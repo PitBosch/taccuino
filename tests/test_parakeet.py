@@ -44,5 +44,69 @@ class TestSplitQuiet(unittest.TestCase):
         self.assertTrue(25.0 <= len(parts[0]) / sr <= 25.5)
 
 
+class TestLanguagesAndVocabulary(unittest.TestCase):
+    def test_languages_are_the_meetings_plus_english(self):
+        self.assertEqual(engines.parakeet_languages("it"), "it,en")
+        self.assertEqual(engines.parakeet_languages("en"), "en")
+        self.assertEqual(engines.parakeet_languages(None), "")  # automatic detection: no restriction
+
+    def test_hotwords_split_dedupe_and_drop_short_terms(self):
+        text = "Salesorg, forecast,\nSalesorg,  UPN , ok, , C4C"
+        self.assertEqual(engines.hotwords(text), ["Salesorg", "forecast", "UPN", "C4C"])
+        self.assertEqual(engines.hotwords(""), [])
+
+    def _asr(self, lib):
+        asr = engines.ParakeetASR.__new__(engines.ParakeetASR)
+        asr.lib, asr.h = lib, 1
+        return asr
+
+    def test_setting_the_vocabulary_sends_the_terms_to_the_decoder(self):
+        lib = mock.Mock()
+        asr = self._asr(lib)
+        asr.vocabulary = "Salesorg, forecast"
+        words, boost = lib.tq_set_hotwords.call_args.args[1:]
+        self.assertEqual(words, b"Salesorg\nforecast")
+        self.assertEqual(boost, engines.HOTWORD_BOOST)
+        asr.vocabulary = ""  # no terms: boost 0 removes them
+        self.assertEqual(lib.tq_set_hotwords.call_args.args[2], 0.0)
+        self.assertEqual(asr.vocabulary, "")
+
+    def test_old_library_without_hotwords_does_not_break(self):
+        import types
+        asr = self._asr(types.SimpleNamespace())  # a library built before hotwords existed
+        asr.vocabulary = "Salesorg"
+        self.assertEqual(asr.vocabulary, "Salesorg")
+
+
+class TestNativeDecoder(unittest.TestCase):
+    """With the real library and model (skipped where they are not installed)."""
+
+    def setUp(self):
+        from taccuino import native
+        from taccuino.config import ASR_MODELS, model_path
+        model = model_path(ASR_MODELS["parakeet-q4"]) / "model.bin"
+        if not native.lib_path().exists() or not model.exists():
+            self.skipTest("Parakeet library or model not installed")
+        self.lib = native.load()
+        if not hasattr(self.lib, "tq_set_languages"):
+            self.skipTest("old Parakeet library: run `taccuino parakeet-build`")
+        self.h = self.lib.tq_open(str(model).encode(), 2, 1)
+        self.assertTrue(self.h)
+
+    def tearDown(self):
+        if getattr(self, "h", None):
+            self.lib.tq_close(self.h)
+
+    def test_language_restriction_excludes_tokens(self):
+        self.assertGreater(self.lib.tq_set_languages(self.h, b"it,en"), 0)
+        self.assertEqual(self.lib.tq_set_languages(self.h, b""), 0)
+        self.assertEqual(self.lib.tq_set_languages(self.h, b"xx"), 0)  # unknown language: no restriction
+
+    def test_hotwords_count_the_accepted_words(self):
+        self.assertEqual(self.lib.tq_set_hotwords(self.h, b"Salesorg\nforecast", 1.5), 2)
+        self.assertEqual(self.lib.tq_set_hotwords(self.h, b"Salesorg", 0.0), 0)
+        self.assertEqual(self.lib.tq_set_hotwords(None, b"Salesorg", 1.5), -1)
+
+
 if __name__ == "__main__":
     unittest.main()
