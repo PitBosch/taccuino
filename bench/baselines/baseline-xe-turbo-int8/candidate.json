@@ -1,0 +1,13 @@
+{
+ "name": "baseline-xe-turbo-int8",
+ "author": "referee",
+ "notes": "THE BENCHMARK: OpenVINO/whisper-large-v3-turbo-int8-ov as installed for Taccuino's xe profile (used read-only in place), WhisperPipeline GPU, greedy, Taccuino's GPU properties, own CACHE_DIR",
+ "cmd": ["infer.py", "--model", "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov", "--device", "GPU", "--cache", "ov_cache/GPU"],
+ "model_paths": ["~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov", "ov_cache"],
+ "cache_paths": ["ov_cache/GPU"],
+ "variants": {
+  "cpu": {"cmd": ["infer.py", "--model", "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov", "--device", "CPU", "--cache", "ov_cache/CPU"],
+          "cache_paths": ["ov_cache/CPU"],
+          "notes": "same model on CPU (reference only)"}
+ }
+}

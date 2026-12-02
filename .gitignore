@@ -3,3 +3,13 @@ __pycache__/
 *.egg-info/
 *.s16le
 .claude/
+
+# benchmark arena: private data never in git (audio, references, transcripts, results)
+bench/audio/
+bench/refs/
+bench/results/
+bench/**/*.jsonl
+bench/**/*.wav
+bench/**/*.flac
+bench/SPLIT.md
+bench/**/TO_REVIEW.md
