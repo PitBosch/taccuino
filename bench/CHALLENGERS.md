@@ -9,8 +9,9 @@ close to the benchmark. Target: <= 500 MB.
 
 **The benchmark is whisper-large-v3-turbo as Taccuino runs it today** (profile `xe`:
 OpenVINO/whisper-large-v3-turbo-int8-ov, GPU, greedy, language it; row `baseline-xe-turbo-int8`). The test
-references (`bench/refs/<id>.txt`) are its output, plus hand corrections by the user where it was wrong. So WER
-here = distance from turbo (the baseline scores ~0 by construction, more as corrections land); "WER vs silver"
+references (`bench/refs/<id>.txt`) are its output (except 1 segment where turbo looped: transcript.json text
+there), plus hand corrections by the user where it was wrong. So WER
+here = distance from turbo (the baseline scores near 0 by construction, more as corrections land); "WER vs silver"
 (against the Haiku-corrected live transcript) is shown as a second, informative number.
 
 **GPU memory counts.** On this Iris Xe iGPU, OpenVINO GPU buffers live in system RAM but are NOT counted in the
@@ -19,8 +20,12 @@ samples them every 50 ms from `/proc/<pid>/fdinfo` of the DRM file descriptors (
 adds them to RSS. Pure RSS, GPU memory and the compile/load peak (RSS during model load/compile, which can be far
 above the steady state) are reported as separate columns, but the ranking uses the total.
 
-Quality gate (provisional, to be confirmed by the referee in Phase 2): WER vs turbo on test/ of a few percent at
-most; report your own estimate on calib/ in log.md.
+Quality gate (provisional, to be confirmed by the referee in Phase 2): WER vs turbo on test/ close to the noise
+floor. Measured floor: the SAME turbo int8 model on CPU instead of GPU scores 6.7% WER / 6.0% CER against the
+GPU references (errors spread thin over many segments), so any numeric change costs a few percent without a
+real quality loss; compare with the `baseline-xe-turbo-int8-cpu` row, and look at "WER vs silver" too
+(GPU 25.1%, CPU 22.3%; the GPU figure includes one 216-word repetition loop). Report your own estimate on
+calib/ in log.md.
 
 ## Inference interface
 
@@ -68,8 +73,8 @@ Results: `$ARENA/results/<name>/<stamp>/` (result.json, hyps.jsonl, per_segment.
 Runs of one measurement: (1) first-start: the `cache_paths` dirs are deleted and every file in `model_paths` is
 dropped from the page cache, 1 file (compile time + compile peak: it can be far above the steady state);
 (2) cold: caches present, files dropped from the page cache with `posix_fadvise(DONTNEED)` (no root; residency
-checked with `mincore`, reported in result.json), 3 files; (3) warm: the whole set. Memory peaks = max over all
-runs; the first-start peak is also a column of its own. If your candidate has no compile cache, the first-start
+checked with `mincore`, reported in result.json), 3 files; (3) warm: the whole set. Ranking memory peaks = max
+over the cold and warm runs; the first-start (compile) peak is a column of its own. If your candidate has no compile cache, the first-start
 run is skipped and the cold run includes your compile.
 
 ## Delivery: `$ARENA/candidates/<name>/`

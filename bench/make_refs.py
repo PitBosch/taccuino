@@ -83,6 +83,16 @@ def hallu_reasons(text: str, dur: float) -> list[str]:
     return r
 
 
+def severe_loop(text: str, dur: float) -> bool:
+    """A real repetition loop (not an emphatic "no no no"): >= 8 identical words in a row or > 6 words/s."""
+    w = normalize(text).split()
+    run = best = 1
+    for x, y in zip(w, w[1:]):
+        run = run + 1 if x == y else 1
+        best = max(best, run)
+    return bool(w) and (best >= 8 or len(w) / max(dur, 0.1) > 6)
+
+
 def review(a):
     import jiwer
     meta = {r["id"]: r for r in csv.DictReader(open(os.path.join(BENCH, "audio", "test.tsv")), delimiter="\t")}
@@ -90,7 +100,7 @@ def review(a):
     for line in open(os.path.join(REFS, "turbo", "hyps.jsonl"), encoding="utf-8"):
         d = json.loads(line)
         hyps[d["id"]] = d["text"].strip()
-    rows, stats = [], collections.Counter()
+    rows, stats, substituted = [], collections.Counter(), []
     for i, m in meta.items():
         silver = open(os.path.join(REFS, "silver", i + ".txt"), encoding="utf-8").read().strip()
         lv3 = hyps.get(i, "")
@@ -102,6 +112,14 @@ def review(a):
             reasons.append("transcript.json empty")
         reasons += ["turbo: " + x for x in hallu_reasons(lv3, float(m["dur"]))]
         reasons += ["transcript.json: " + x for x in hallu_reasons(silver, float(m["dur"]))]
+        if severe_loop(lv3, float(m["dur"])) and ns and not severe_loop(silver, float(m["dur"])) \
+                and i not in corrected():
+            # a turbo repetition loop must not become the reference (a candidate without the loop would pay
+            # hundreds of "errors"): provisionally use the transcript.json text for this segment
+            with open(os.path.join(REFS, i + ".txt"), "w", encoding="utf-8") as f:
+                f.write(silver + "\n")
+            substituted.append(i)
+            reasons.append("REFERENCE = transcript.json text (turbo repetition loop)")
         wer = jiwer.wer(ns, nl) if ns and nl else 1.0
         if wer > DISAGREE:
             reasons.append(f"disagreement WER {wer:.2f}")
@@ -110,6 +128,8 @@ def review(a):
             stats["listed"] += 1
             rows.append((wer, i, m, reasons, lv3, silver))
     rows.sort(key=lambda x: -x[0])
+    with open(os.path.join(REFS, "SUBSTITUTED.txt"), "w") as f:
+        f.write("".join(x + "\n" for x in substituted))
     keep = corrected()
     with open(os.path.join(REFS, "TO_REVIEW.md"), "w", encoding="utf-8") as f:
         f.write(f"""# Test references to review by hand (PRIVATE: never commit or share)
@@ -122,6 +142,9 @@ from the same kind of model, so agreement does not prove correctness; disagreeme
 Listed when: either text is empty; a hallucination pattern (repeated word/trigram, typical subtitle phrases,
 > 5 words/s); or pairwise WER (after bench/normalize.py) > {DISAGREE:.2f}.
 
+Segments where turbo fell into a repetition loop (>= 8 identical words in a row or > 6 words/s) got the
+transcript.json text as provisional reference instead (listed in `refs/SUBSTITUTED.txt`, marked below).
+
 How to correct: listen to `audio/test/<id>.wav`, write the exact words in `refs/<id>.txt` (verbatim, no
 paraphrase; fillers may be omitted, they are normalized away), then add `<id>` on its own line to
 `refs/CORRECTED.txt` so the file is never regenerated. Already corrected: {len(keep)}.
@@ -133,7 +156,7 @@ paraphrase; fillers may be omitted, they are normalized away), then add `<id>` o
                     f"{m['rms_dbfs']} dBFS — {'; '.join(reasons)}\n\n"
                     f"| turbo int8 (provisional ref) | transcript.json (silver) |\n|---|---|\n"
                     f"| {lv3.replace('|', '/') or '*(empty)*'} | {silver.replace('|', '/') or '*(empty)*'} |\n\n")
-    print(f"TO_REVIEW.md: {stats['listed']} / {stats['all']} segments")
+    print(f"TO_REVIEW.md: {stats['listed']} / {stats['all']} segments; reference substituted: {substituted}")
 
 
 def main():

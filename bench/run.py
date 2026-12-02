@@ -37,8 +37,8 @@ What is measured (all by the harness, outside the candidate):
 
 Order of a measurement: (1) first-start run, if candidate.json has cache_paths: caches deleted, files evicted,
 1 file -> compile time and compile peak; (2) cold run on the first --cold-files files (caches present, files
-evicted from the page cache); (3) warm run on the whole set. Memory peaks are the max over all runs; the
-first-start peaks are also reported on their own. Results: $ARENA/results/<name>[-variant]/<stamp>/ and,
+evicted from the page cache); (3) warm run on the whole set. Ranking memory peaks are the max over the cold
+and warm runs; the first-start (compile) peaks are reported on their own. Results: $ARENA/results/<name>[-variant]/<stamp>/ and,
 with --official, a row in $ARENA/LEADERBOARD.md (regenerated from results/*/latest.json).
 """
 import argparse
@@ -375,10 +375,14 @@ def leaderboard():
                 "Ranking metric: **peak total = peak over time of (RSS of the process tree + GPU buffers in system "
                 "RAM)**, target <= 500 MB, at Italian quality close to whisper-large-v3-turbo. On the Iris Xe iGPU "
                 "GPU memory is system RAM but is not in RSS (measured via DRM fdinfo drm-resident-system0). "
-                "Memory peaks: max over all runs (first-start, cold, warm). WER/CER: test set (30.9 min, 191 clips), "
+                "Memory peaks: max over the cold and warm runs (normal starts); the first-start run (compile caches deleted) "
+                "has its own columns. WER/CER: test set (30.9 min, 191 clips), "
                 "bench/normalize.py, against the references in bench/refs/: whisper-large-v3-turbo int8 as Taccuino "
-                "runs it (xe profile, GPU, greedy) - the benchmark by decision - plus any hand corrections; so the "
-                "baseline is ~0 by construction and WER = distance from turbo. 'WER vs silver' = against "
+                "runs it (xe profile, GPU, greedy) - the benchmark by decision - plus any hand corrections, so WER = "
+                "distance from turbo. As of phase 0 the GPU baseline is not 0: on 1 segment turbo loops (216 repeated words) and "
+                "the reference there is the transcript.json text; all its 219 errors are on that segment. The SAME "
+                "model on CPU scores ~6.7%: that is the noise floor of 'distance from turbo-on-GPU' for any change "
+                "of numerics, not a real quality loss. 'WER vs silver' = against "
                 "transcript.json (live turbo/Parakeet output corrected by Haiku), informative. "
                 "RTF = transcription wall time / audio time (warm run). Load = launch -> ready; first-start = with "
                 "compile caches deleted and files evicted.\n\n"
@@ -386,6 +390,18 @@ def leaderboard():
         f.write("| " + " | ".join(COLS) + " |\n|" + "---|" * len(COLS) + "\n")
         for _, r in rows:
             f.write("| " + " | ".join(str(x) for x in r) + " |\n")
+
+
+def steady_memory(r: dict) -> dict:
+    """Ranking peaks: max over the cold and warm runs (normal starts, compile cache present). The first-start
+    run (compile) is reported apart, in first_start_* fields."""
+    runs = [r[k] for k in ("cold_run", "warm_run") if r.get(k)]
+    mem = {}
+    for k in runs[-1]:
+        if k.endswith("_mb"):
+            vals = [x[k] for x in runs if x.get(k) is not None]
+            mem[k] = max(vals) if vals else None
+    return mem
 
 
 def rescore():
@@ -400,6 +416,7 @@ def rescore():
             os.makedirs(os.path.join(out, "silver"), exist_ok=True)
             r["score_vs_silver"] = score(os.path.join(out, "hyps.jsonl"), ids, os.path.join(BENCH, "refs", "silver"),
                                          os.path.join(out, "silver"))
+        r["memory"] = steady_memory(r)
         r["rescored"] = dt.datetime.now().isoformat(timespec="seconds")
         for p in (f, os.path.join(out, "result.json")):
             json.dump(r, open(p, "w"), indent=1)
@@ -489,13 +506,7 @@ def main():
     if not idle_after:
         result["notes"] += " [WARNING: daemon became busy during the run, measurement suspect]"
 
-    runs = [r for r in (first, cold, warm) if r]
-    mem = {}
-    for k in warm:
-        if k.endswith("_mb"):
-            vals = [r[k] for r in runs if r.get(k) is not None]
-            mem[k] = max(vals) if vals else None
-    result["memory"] = mem
+    result["memory"] = steady_memory(result)
     result["load_warm_s"] = warm["load_s"]
     result["load_cold_s"] = cold["load_s"] if cold else None
     result["load_first_start_s"] = first["load_s"] if first else None
