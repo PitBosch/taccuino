@@ -111,14 +111,14 @@ The Italian names of older versions (`/riassumi`, `/nota`, `/esci`, `taccuino ri
 
 ```
 taccuino doctor                    checks the requirements (read-only)
-taccuino setup [--yes] [--model parakeet-q4|turbo-int8|turbo-int4|small-int8|small-int4|base-int8]
-               [--profile parakeet|xe|npu|cpu]
+taccuino setup [--yes] [--model parakeet-q4|turbo-q8-cpu|turbo-int8|turbo-int4|small-int8|small-int4|base-int8]
+               [--profile parakeet|whisper-cpu|xe|npu|cpu]
                [--output-dir DIR] [--download] [--with-diarization] [--service]
 taccuino status | start [title] | stop | split [DIR [MM:SS]] | note "text" | list
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
-taccuino parakeet-build            builds the Parakeet library (whisper.cpp; needs git, cmake, a C++ compiler)
+taccuino parakeet-build            builds the native library: Parakeet and Whisper on CPU (git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
 taccuino config [KEY [VALUE]]      shows or changes the settings
 ```
@@ -129,9 +129,10 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 | key | default | notes |
 |---|---|---|
-| `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `xe` (Intel GPU), `npu`, `cpu` (Whisper on the CPU) |
+| `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU), `xe` (Intel GPU), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
 | `language` | `it` | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
+| `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
 | `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
 | `exclude_folders` | `[]` | subfolders where Claude never files anything |
 | `vocabulary`, `vault_path`, `vocab_refresh_days` | — / auto / 7 | see Vocabularies |
@@ -186,6 +187,30 @@ Windows was run with Visual Studio Build Tools and CMake 4.4 (December 2026). Me
 | **Parakeet q4 streaming, CPU** | 3.72% | 0.51 s | ~230 MB live, peak ~370 MB on the final note |
 
 Long audio: 5 min in 21 s (turns longer than 30 s are cut at the quietest point).
+
+### Whisper on the CPU with weights from disk (profile `whisper-cpu`)
+
+Whisper large-v3-turbo q8_0 on whisper.cpp, with the same patch as Parakeet: the large matrices of the 32 encoder
+layers stay on the SSD and are read layer by layer while the previous layer is computed (2 slots of ~21 MB). The
+reads are hidden by the computation (≈1 s of I/O per call, the encoder waited ≤ 30 ms). No vocabulary prompt (with
+the prompt Whisper skipped the first sentence of a real clip): Haiku uses the vocabulary when it reviews the text.
+
+```
+taccuino setup --profile whisper-cpu --download   # builds the library if needed, downloads ggml-large-v3-turbo-q8_0 (~870 MB)
+```
+
+Measured on i5-1145G7 (4 cores, 4 threads), one live clip:
+
+| | weights in RAM | peak RSS | encoder per call |
+|---|---|---|---|
+| q8_0, everything in RAM (stock whisper.cpp) | 874 MB | 1.11 GB | 17–50 s |
+| **q8_0 with streaming (`whisper-cpu`)** | 205 MB + 2×21 MB | 0.46–0.50 GB | 17–60 s |
+
+The low figure is with a cold CPU, the high one after a few minutes of work (laptop throttling). Every call encodes
+a full 30 s window, even for a 2 s sentence: on this laptop the live transcript falls behind, so with this profile
+turn it off and transcribe at the end (`live_transcribe false`, `final_transcribe true`; about 1.5–2× the meeting
+length on this CPU). Use it where Whisper's accuracy matters more than speed, or on a faster desktop CPU; it has not
+been measured on other CPUs. WER on Italian FLEURS for Whisper turbo: 2.6–2.9% (Parakeet 3.7%).
 
 ### Whisper (profiles `xe`, `npu`, `cpu`)
 

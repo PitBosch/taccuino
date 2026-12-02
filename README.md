@@ -49,7 +49,8 @@ taccuino                  # console on the meeting in progress (or the last one)
 ```
 
 `setup` builds the Parakeet library from whisper.cpp with our patch: it needs git, cmake and a C++ compiler.
-To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`.
+To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`; Whisper on the CPU with the
+encoder read from the SSD (accurate but slow): `taccuino setup --profile whisper-cpu --download`.
 The measured comparison of the two engines is in [docs/reference.md](docs/reference.md#parakeet-profile-parakeet).
 
 Daily use:
@@ -71,7 +72,7 @@ The Italian command names of older versions (`riassumi`, `chiedi`, `sottotitoli`
 taccuino/                 Python package (shared logic, the same on every OS)
   platforms/linux/        everything Linux-specific: audio capture (ffmpeg+PipeWire), mic detection, systemd
   platforms/windows/      everything Windows-specific: WASAPI capture, "microphone privacy" registry, Task Scheduler
-native/                   whisper.cpp patch for Parakeet (weights read from disk layer by layer) and pinned commit
+native/                   whisper.cpp patch (Parakeet and Whisper weights read from disk layer by layer) and pinned commit
 docs/
   windows/README.md       installation, requirements and limits on Windows
   linux/README.md         installation, requirements and limits on Linux
