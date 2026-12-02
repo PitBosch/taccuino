@@ -10,8 +10,12 @@ from taccuino.config import ASR_MODELS, ASR_PROFILES
 
 
 class Recommend(unittest.TestCase):
-    def test_parakeet_is_the_default(self):
-        for devs in (["CPU"], ["CPU", "GPU"], ["CPU", "GPU", "NPU"]):
+    def test_whisper_on_gpu_is_the_default(self):
+        for devs in (["CPU", "GPU"], ["CPU", "GPU", "NPU"]):
+            self.assertEqual(setup_wizard.recommend(16, devs)[:2], ("xe", "turbo-int8"))
+
+    def test_parakeet_without_gpu(self):
+        for devs in ([], ["CPU"], ["CPU", "NPU"]):
             self.assertEqual(setup_wizard.recommend(16, devs)[:2], ("parakeet", "parakeet-q4"))
 
     def test_whisper_with_gpu_model_depends_on_ram(self):
@@ -47,9 +51,9 @@ class Setup(unittest.TestCase):
                 setup_wizard.setup(yes=True, **kw)
             return json.loads(cfg.read_text()) if cfg.exists() else {}
 
-    def test_first_install_writes_parakeet(self):
+    def test_first_install_with_gpu_writes_xe(self):
         out = self.run_setup(None)
-        self.assertEqual((out["profile"], out["asr_model"]), ("parakeet", None))
+        self.assertEqual((out["profile"], out["asr_model"]), ("xe", None))
 
     def test_whisper_profile_with_low_ram_picks_int4(self):
         out = self.run_setup(None, ram=9.0, profile="xe")
