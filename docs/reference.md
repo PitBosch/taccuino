@@ -129,7 +129,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 | key | default | notes |
 |---|---|---|
-| `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `xe` (Intel GPU), `npu`, `cpu` (Whisper on the CPU) |
+| `profile` | `xe` | `xe` (Whisper on the Intel GPU; what setup picks with a GPU), `parakeet` (CPU, very little RAM, worse transcript; picked without a GPU), `npu`, `cpu` (Whisper small on the CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
 | `language` | `it` | Whisper only (Parakeet detects the language): `en`, or `auto` (not recommended: Whisper hallucinates in English on silence) |
 | `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
@@ -157,7 +157,7 @@ when it reviews the text (live correction and final note).
 
 ```
 taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
-taccuino config profile parakeet      # the default
+taccuino config profile parakeet      # the default only without an Intel GPU
 taccuino download                     # ggml q4_0 model, ~340 MB on disk
 ```
 
