@@ -75,7 +75,7 @@ def _send(cmd: str):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taccuino", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--profile", help="parakeet | whisper-cpu | xe | npu | cpu")
+    ap.add_argument("--profile", help="xe | parakeet | whisper-cpu | npu | cpu")
     sub = ap.add_subparsers(dest="cmd")
     for c in ("daemon", "install-service", "uninstall-service", "quit", "status", "stop", "list", "devices",
               "download", "parakeet-build"):
@@ -83,7 +83,7 @@ def main(argv=None):
     sub.add_parser("doctor")
     st = sub.add_parser("setup")
     st.add_argument("--yes", action="store_true", help="apply without asking (required without a terminal)")
-    st.add_argument("--profile", default=argparse.SUPPRESS, help="parakeet | whisper-cpu | xe | npu | cpu")
+    st.add_argument("--profile", default=argparse.SUPPRESS, help="xe | parakeet | whisper-cpu | npu | cpu")
     st.add_argument("--output-dir", default="", help="folder where notes are written")
     st.add_argument("--model", default="", help="parakeet-q4 | turbo-q8-cpu | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
     st.add_argument("--download", action="store_true", help="download the ASR model")

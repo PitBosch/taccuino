@@ -1,7 +1,8 @@
 # Taccuino — guide for whoever changes the code
 
 Always-on meeting recorder (Windows and Linux): daemon + live worker + console/TUI + pipeline. Transcribes with
-Parakeet (whisper.cpp on the CPU, `native/`, the default) or Whisper (OpenVINO GenAI, Intel GPU/NPU/CPU); notes,
+Whisper (OpenVINO GenAI, Intel GPU/NPU/CPU; `xe` is the default with a GPU) or Parakeet (whisper.cpp on the CPU,
+`native/`, for machines without a GPU: its transcript was judged much worse on real calls); notes,
 titles, folder choice and corrections are done by Haiku via `claude -p`. For installation see `claude_install.md`;
 for usage `README.md` and `docs/`.
 
@@ -60,7 +61,7 @@ python -m taccuino.cli doctor                 # diagnosis of the machine
   files live in the user's KB, **never** in the repo. Only text goes to the cloud, through Claude Code.
 - **No sounds**: Taccuino only records, it never plays audio.
 - **One ASR model in RAM**. On a device error (`DEVICE_LOST`) Whisper reloads on the same device and retries (max 2);
-  **no automatic fallback to another device** (deliberate choice). Parakeet is the default profile; the NPU is never
+  **no automatic fallback to another device** (deliberate choice). `xe` is the default with a GPU, Parakeet without; the NPU is never
   picked automatically.
 - Bug fixes start from a real case with a test that reproduces it (see `tests/`).
 - Do not claim "it works" without having run it; tell facts, hypotheses and unverified things apart in messages and docs.

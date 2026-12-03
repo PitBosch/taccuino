@@ -67,8 +67,9 @@ taccuino setup --yes --download --service --output-dir "<folder chosen by the us
 ```
 
 Leave out `--output-dir` if the user accepts the default (`Documents/Taccuino`) and `--service` if they do not want it.
-`setup` configures the `parakeet` profile, **builds the Parakeet library** (git + cmake + compiler, a few minutes) and
-downloads the model; report what it prints to the user.
+`setup` picks the profile: `xe` (Whisper on the Intel GPU) when OpenVINO sees a GPU, otherwise `parakeet` (and then it
+**builds the Parakeet library**: git + cmake + compiler, a few minutes); it downloads the model. Report what it prints
+to the user.
 
 - If the build fails and cannot be fixed (missing compiler, unsupported CPU), Whisper is the alternative:
   `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu`. The model is then picked from the RAM
