@@ -6,7 +6,8 @@ For every test clip, the raw live ASR text (data/<session>/live.jsonl, the line 
 Haiku's correction) is compared with (a) our turbo xe output on the same clip (refs/turbo/hyps.jsonl; the live
 chunk IS the clip, so a turbo-produced live line should match almost exactly) and (b), if available, the official
 output of a Parakeet candidate. Per session: median pairwise WER raw-vs-turbo and raw-vs-parakeet; the engine is
-the closer one ("turbo" when raw-vs-turbo median < 0.15 and below raw-vs-parakeet). Writes
+the clearly closer one (smaller median at most 0.75x the other; else "unknown"). Raw live text is never identical
+to our output even for turbo (hypothesis: the live path used a vocabulary prompt), hence the relative rule. Writes
 bench/refs/session_engine.json (PRIVATE dir; only session ids and numbers). Aggregate numbers only on stdout.
 """
 import argparse
@@ -61,8 +62,12 @@ def main():
     for s, d in sorted(per.items()):
         mt = st.median(d["turbo"])
         mp = st.median(d["parakeet"]) if d["parakeet"] else None
-        eng = "turbo" if mt < 0.15 and (mp is None or mt < mp) else ("parakeet" if mp is not None and mp < mt
-                                                                     else "unknown")
+        if mp is None:
+            eng = "turbo" if mt < 0.15 else "unknown"
+        elif min(mt, mp) / max(mt, mp, 1e-9) < 0.75:   # clearly closer to one of the two
+            eng = "turbo" if mt < mp else "parakeet"
+        else:
+            eng = "unknown"
         out[s] = {"engine": eng, "n": len(d["turbo"]), "raw_vs_turbo_median": round(mt, 3),
                   "raw_vs_parakeet_median": round(mp, 3) if mp is not None else None}
         print(s, out[s])

@@ -130,6 +130,39 @@ def power_state() -> dict:
             "cpu_mhz_mean": round(sum(mhz) / len(mhz)) if mhz else None}
 
 
+MIN_LOADED_MHZ = 2000   # i5-1145G7: base 2.6 GHz; under the battery/charging cap it sat at ~1.1-1.2 GHz
+
+
+def cpu_mhz() -> float:
+    v = [float(l.split(":")[1]) for l in open("/proc/cpuinfo") if l.startswith("cpu MHz")]
+    return sum(v) / len(v) if v else 0.0
+
+
+def cpu_probe(seconds: float = 5.0) -> float:
+    """Mean CPU clock while 4 threads multiply matrices for `seconds` (numpy releases the GIL): catches power
+    caps that only show under load (AC online and profile 'balanced' were not enough on this laptop)."""
+    import numpy as np
+    stop = threading.Event()
+
+    def burn():
+        a = np.random.rand(300, 300)
+        while not stop.is_set():
+            a @ a
+    th = [threading.Thread(target=burn, daemon=True) for _ in range(4)]
+    for t in th:
+        t.start()
+    time.sleep(seconds * 0.5)
+    vals = []
+    end = time.time() + seconds * 0.5
+    while time.time() < end:
+        vals.append(cpu_mhz())
+        time.sleep(0.25)
+    stop.set()
+    for t in th:
+        t.join()
+    return round(sum(vals) / len(vals)) if vals else 0
+
+
 def power_ok(p: dict) -> bool:
     return p["ac_online"] is not False and p["platform_profile"] not in ("low-power", "quiet")
 
@@ -145,6 +178,15 @@ def wait_idle(wait: bool) -> list[str]:
             print(msg, flush=True)
             notes.append(msg)
             time.sleep(60)
+            continue
+        mhz = cpu_probe()
+        if mhz < MIN_LOADED_MHZ:
+            if not wait:
+                sys.exit(f"REFUSED: CPU capped under load ({mhz} MHz < {MIN_LOADED_MHZ})")
+            msg = f"{dt.datetime.now():%H:%M} CPU capped under load ({mhz} MHz), waiting"
+            print(msg, flush=True)
+            notes.append(msg)
+            time.sleep(120)
             continue
         idle, txt = daemon_state()
         if idle:
@@ -198,6 +240,7 @@ class Sampler(threading.Thread):
         self.phase = "load"
         self.samples = []          # (t, phase, rss, gpu)
         self.min_avail = mem_available()
+        self.mhz = []
         self.stop = threading.Event()
         self.t0 = time.monotonic()
 
@@ -219,6 +262,8 @@ class Sampler(threading.Thread):
             if pids:
                 self.samples.append((time.monotonic() - self.t0, self.phase, rss, gpu_bytes(pids)))
             self.min_avail = min(self.min_avail, mem_available())
+            if len(self.samples) % 20 == 0:
+                self.mhz.append(cpu_mhz())
             time.sleep(self.period)
 
 
@@ -351,6 +396,7 @@ def run_once(python, cmd, cdir, audio_list, out_jsonl, log_path) -> dict:
         "time_v_maxrss_mb": maxrss_time,
         "memavailable_drop_mb": avail0 - s.min_avail,
         "reported_gpumem_peak_mb": max(gpumem) if gpumem else None,
+        "cpu_mhz_mean_during": round(sum(s.mhz) / len(s.mhz)) if s.mhz else None,
         "phase_markers": sorted({m for _, m in marks}),
         "latency_n": len(lat),
         "latency_median_s": round(lat[len(lat) // 2], 3) if lat else None,
@@ -704,7 +750,7 @@ def main():
               "notes": cfg.get("notes", ""), "official": a.official, "mode": a.mode or cfg.get("mode"),
               "referee_notes": a.referee_note, "stamp": stamp, "set": a.set,
               "n_files": len(files), "audio_s": round(audio_s, 1), "cmd": [python, *cmd],
-              "power_before": power_state(),
+              "power_before": power_state(), "cpu_probe_mhz_before": cpu_probe(),
               "loadavg_before": os.getloadavg(), "cpu_busy_before_pct": psutil.cpu_percent(interval=2),
               "wait_notes": notes}
     if result["cpu_busy_before_pct"] > 15:
@@ -740,6 +786,8 @@ def main():
     idle_after, txt = daemon_state()
     result["daemon_idle_after"] = idle_after
     result["power_after"] = power_state()
+    if (warm.get("cpu_mhz_mean_during") or 9999) < MIN_LOADED_MHZ:
+        result["notes"] += f" [WARNING: CPU at {warm['cpu_mhz_mean_during']} MHz during the run: timing suspect]"
     if not power_ok(result["power_after"]):
         result["notes"] += " [WARNING: power left AC/normal profile during the run: timing invalid]"
     if not idle_after:
