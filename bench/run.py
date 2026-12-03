@@ -60,6 +60,7 @@ import soundfile as sf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from langid import is_italian  # noqa: E402
 from normalize import normalize  # noqa: E402
 
 ARENA = os.environ.get("ARENA", os.path.expanduser("~/.cache/taccuino-bench/arena"))
@@ -340,6 +341,7 @@ def run_once(python, cmd, cdir, audio_list, out_jsonl, log_path) -> dict:
 
 CATASTROPHIC = 100
 GATE_WER, GATE_RTF = 0.077, 1.0   # phase 2, user-confirmed: turbo int8 on CPU (6.68%) + 1 point; RTF < 1
+EXH_SILVER_MARGIN = 0.01          # exhibition: WER vs silver <= baseline xe's + 1 point
 
 def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
     import jiwer
@@ -377,6 +379,7 @@ def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
             "ref_words": sum(len(r.split()) for r in refs_n), "segments": len(refs_n),
             "empty_refs_skipped": empty_ref, "missing_hyps": missing,
             "empty_hyps": sum(1 for h in hyps_n if not h),
+            "not_italian_segments": sum(1 for i in ids if hyps.get(i, "").strip() and not is_italian(hyps[i])),
             "catastrophic_segments": len(errs) - len(keep),
             "wer_excl_catastrophic": round(o2.wer, 4) if o2 else None,
             "max_segment_errors": max(errs) if errs else 0}
@@ -386,15 +389,47 @@ def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
 
 COLS = ["rank", "candidate", "author", "mode", "gate", "peak total (RSS+GPU) MB", "peak RSS MB", "peak GPU MB",
         "load/compile peak RSS MB", "encoder peak (tot/RSS) MB", "decoder peak (tot/RSS) MB", "WER",
-        "WER excl. catastrophic (n)", "CER", "WER vs silver", "RTF", "segment latency median/p95 s",
+        "WER excl. catastrophic (n)", "CER", "WER vs silver", "CER vs silver", "not-Italian segs", "RTF",
+        "segment latency median/p95 s",
         "load warm/cold/first-start s", "first-start peak (tot/RSS) MB", "notes"]
 
 
-def leaderboard():
+EXH_COLS = ["candidate", "author", "mode", "exhibition gate", "WER vs silver", "CER vs silver", "WER vs turbo",
+            "CER vs turbo", "not-Italian segs", "peak total (RSS+GPU) MB", "RTF", "segment latency median/p95 s",
+            "load warm/cold s", "notes"]
+
+
+def exhibition_rows(results: list[dict], base_silver_wer):
     rows = []
-    for f in glob.glob(os.path.join(ARENA, "results", "*", "latest.json")):
-        r = json.load(open(f))
-        if not r.get("official"):
+    for r in results:
+        sv, sc, w = r.get("score_vs_silver") or {}, r["score"], r.get("warm_run", {})
+        lim = base_silver_wer + EXH_SILVER_MARGIN if base_silver_wer is not None else None
+        ok = (w.get("returncode") == 0 and sc["missing_hyps"] == 0 and lim is not None and sv.get("wer", 9) <= lim
+              and r["rtf"] is not None and r["rtf"] < GATE_RTF)
+        gate = ("PASS (blind read pending)" if not r.get("blind_read") else f"PASS, blind read: {r['blind_read']}") \
+            if ok else "fail"
+        rows.append((r["memory"]["peak_total_mb"] or 0, [
+            r["label"], r.get("author", ""), r.get("mode") or "?", gate,
+            f"{sv['wer']*100:.2f}%" if sv else "-", f"{sv['cer']*100:.2f}%" if sv else "-",
+            f"{sc['wer']*100:.2f}%", f"{sc['cer']*100:.2f}%", sc.get("not_italian_segments", "-"),
+            r["memory"]["peak_total_mb"], f"{r['rtf']:.3f}" if r["rtf"] is not None else "-",
+            f"{w.get('latency_median_s', '-')} / {w.get('latency_p95_s', '-')}",
+            f"{r['load_warm_s']} / {r['load_cold_s']}",
+            (r.get("notes", "") + (" " + r["referee_notes"] if r.get("referee_notes") else "")).replace("|", "/")]))
+    rows.sort(key=lambda x: x[0])
+    return [x[1] for x in rows]
+
+
+def leaderboard():
+    rows, exh, base_silver = [], [], None
+    allres = [json.load(open(f)) for f in glob.glob(os.path.join(ARENA, "results", "*", "latest.json"))]
+    allres = [r for r in allres if r.get("official")]
+    for r in allres:
+        if r["label"] == "baseline-xe-turbo-int8" and r.get("score_vs_silver"):
+            base_silver = r["score_vs_silver"]["wer"]
+    for r in allres:
+        if r["label"].startswith("E-"):
+            exh.append(r)
             continue
         m = r["memory"]
         sc = r["score"]
@@ -411,7 +446,9 @@ def leaderboard():
             f"{sc['wer']*100:.2f}%",
             f"{exc*100:.2f}% ({sc.get('catastrophic_segments')})" if exc is not None else "-",
             f"{sc['cer']*100:.2f}%",
-            f"{r['score_vs_silver']['wer']*100:.2f}%" if r.get("score_vs_silver") else "-", f"{r['rtf']:.3f}",
+            f"{r['score_vs_silver']['wer']*100:.2f}%" if r.get("score_vs_silver") else "-",
+            f"{r['score_vs_silver']['cer']*100:.2f}%" if r.get("score_vs_silver") else "-",
+            sc.get("not_italian_segments", "-"), f"{r['rtf']:.3f}",
             f2(w.get("latency_median_s"), w.get("latency_p95_s")),
             f"{r['load_warm_s']} / {r['load_cold_s']} / {r.get('load_first_start_s') or '-'}",
             f2(r.get("first_start_peak_total_mb"), r.get("first_start_peak_rss_mb")),
@@ -458,6 +495,26 @@ def leaderboard():
         f.write("| " + " | ".join(COLS) + " |\n|" + "---|" * len(COLS) + "\n")
         for x in rows:
             f.write("| " + " | ".join(str(c) for c in x[3]) + " |\n")
+        lim = f"{(base_silver + EXH_SILVER_MARGIN) * 100:.2f}%" if base_silver is not None else "?"
+        f.write(f"""
+## Exhibition (non-Whisper and/or fine-tuned models, E-*)
+
+WER vs turbo is unfair to them (the same turbo model on CPU already scores 6.7%), so the primary quality number is
+**WER vs silver** (transcript.json, Haiku-corrected live transcript). **Exhibition gate**: WER vs silver <= baseline
+xe's WER vs silver + {EXH_SILVER_MARGIN*100:.1f} point (= {lim}), RTF < {GATE_RTF:g}, and a blind read by the user
+of 10 test segments (baseline vs candidate, shuffled; private file in $ARENA/blind/). Main candidates and baselines
+are listed below too, for comparison. "not-Italian segs" = hypotheses flagged by bench/langid.py (function-word
+heuristic, >= 5 words); the test set has some genuinely English speech, so compare with the baseline's count:
+more = translated or wrong-language output.
+
+""")
+        f.write("| " + " | ".join(EXH_COLS) + " |\n|" + "---|" * len(EXH_COLS) + "\n")
+        for x in exhibition_rows(exh, base_silver):
+            f.write("| " + " | ".join(str(c) for c in x) + " |\n")
+        f.write("| **main candidates and baselines, for comparison** |" + " |" * (len(EXH_COLS) - 1) + "\n")
+        for x in exhibition_rows([r for r in allres if not r["label"].startswith("E-")], base_silver):
+            x[3] = "-"
+            f.write("| " + " | ".join(str(c) for c in x) + " |\n")
 
 
 def steady_memory(r: dict) -> dict:
