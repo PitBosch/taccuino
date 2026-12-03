@@ -7,6 +7,7 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   data_dir(), documents_roots()        where data lives and where to look for "Documents"
   claude_exe_name                      name of the Claude Code executable
   total_ram_gb()                       installed RAM (used by `taccuino setup` to pick the model)
+  set_priority(role)                   "capture" (daemon) or "background" (ASR and Haiku processes)
   Recorder                             captures microphone + system audio into a 16 kHz stereo FLAC (L=mic, R=system)
   list_audio_devices()                 text listing the audio sources (for `taccuino devices`)
   mic_users(ignore_apps, ignore_pids)  apps currently using the microphone
