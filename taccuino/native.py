@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import platforms
@@ -36,6 +37,25 @@ def lib_path() -> Path:
 def _run(*cmd: str, cwd: Path | None = None) -> None:
     print("[taccuino] $", " ".join(cmd), flush=True)
     subprocess.run(list(cmd), cwd=cwd, check=True)
+
+
+def _replace(new: Path, out: Path) -> None:
+    """Copies the built library over the installed one. On Windows a DLL loaded by a running process (daemon,
+    live worker, console) cannot be overwritten, but it can be renamed: the old file is moved aside and the running
+    processes keep using it until they restart."""
+    for old in out.parent.glob(out.name + ".old*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass  # still loaded by some process: removed at a later build
+    try:
+        shutil.copy2(new, out)
+    except PermissionError:
+        aside = out.with_name(f"{out.name}.old{int(time.time())}")
+        out.rename(aside)
+        shutil.copy2(new, out)
+        print("[taccuino] the old library is still in use: restart Taccuino (taccuino quit, then "
+              "taccuino install-service) to load the new one", flush=True)
 
 
 def build(jobs: int = 0) -> Path:
@@ -65,7 +85,7 @@ def build(jobs: int = 0) -> Path:
     if not found:
         sys.exit(f"Build finished but {platforms.native_lib_name} was not found in {bdir}")
     out = BUILD_ROOT / platforms.native_lib_name
-    shutil.copy2(found[-1], out)
+    _replace(found[-1], out)
     print(f"[taccuino] native library (Parakeet + Whisper on CPU) ready: {out}", flush=True)
     return out
 

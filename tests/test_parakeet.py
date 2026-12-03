@@ -34,6 +34,7 @@ class TestModel(unittest.TestCase):
     def test_ggml_download_urls(self):
         import tempfile
         from pathlib import Path
+        from pathlib import Path
         urls = []
 
         def fake(url, dst):
@@ -145,3 +146,34 @@ class TestNativeDecoder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplaceLibraryTest(unittest.TestCase):
+    """Windows: a DLL loaded by a running Taccuino process cannot be overwritten ("used by another process")."""
+
+    def test_library_in_use_is_moved_aside(self):
+        import tempfile
+        from pathlib import Path
+        from taccuino import native
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            new, out = d / "new.dll", d / "taccuino-asr.dll"
+            new.write_bytes(b"v3")
+            out.write_bytes(b"v2")
+            real_copy = native.shutil.copy2
+            calls = []
+
+            def copy2(src, dst):
+                calls.append(dst)
+                if len(calls) == 1:
+                    raise PermissionError(32, "The process cannot access the file")
+                return real_copy(src, dst)
+
+            with mock.patch.object(native.shutil, "copy2", copy2):
+                native._replace(new, out)
+            self.assertEqual(out.read_bytes(), b"v3")
+            aside = list(d.glob("taccuino-asr.dll.old*"))
+            self.assertEqual(len(aside), 1)
+            self.assertEqual(aside[0].read_bytes(), b"v2")
+            native._replace(new, out)  # next build cleans up the old copy
+            self.assertEqual(list(d.glob("taccuino-asr.dll.old*")), [])
