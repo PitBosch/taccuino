@@ -1,0 +1,1169 @@
+diff --git a/examples/CMakeLists.txt b/examples/CMakeLists.txt
+index 7aedb9d..1f649a9 100644
+--- a/examples/CMakeLists.txt
++++ b/examples/CMakeLists.txt
+@@ -108,6 +108,7 @@ else()
+     add_subdirectory(quantize)
+     add_subdirectory(vad-speech-segments)
+     add_subdirectory(parakeet-cli)
++    add_subdirectory(taccuino-asr)
+     add_subdirectory(parakeet-quantize)
+     if (WHISPER_SDL2)
+         add_subdirectory(stream)
+diff --git a/examples/taccuino-asr/CMakeLists.txt b/examples/taccuino-asr/CMakeLists.txt
+new file mode 100644
+index 0000000..11afae8
+--- /dev/null
++++ b/examples/taccuino-asr/CMakeLists.txt
+@@ -0,0 +1,5 @@
++set(TARGET taccuino-asr)
++add_library(${TARGET} SHARED taccuino-asr.cpp)
++target_link_libraries(${TARGET} PRIVATE parakeet whisper)
++set_target_properties(${TARGET} PROPERTIES CXX_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
++install(TARGETS ${TARGET} LIBRARY RUNTIME)
+diff --git a/examples/taccuino-asr/taccuino-asr.cpp b/examples/taccuino-asr/taccuino-asr.cpp
+new file mode 100644
+index 0000000..198fa55
+--- /dev/null
++++ b/examples/taccuino-asr/taccuino-asr.cpp
+@@ -0,0 +1,168 @@
++// Minimal library for Taccuino: Parakeet and Whisper (whisper.cpp) callable from Python with ctypes.
++// Plain C functions, no structs to pass: tq_* for Parakeet (incl. tq_set_languages, tq_set_hotwords), tw_* for Whisper, tq_version.
++#include "parakeet.h"
++#include "whisper.h"
++
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++#if defined(_WIN32)
++#define TQ_API extern "C" __declspec(dllexport)
++#else
++#define TQ_API extern "C" __attribute__((visibility("default")))
++#endif
++
++struct tq_ctx {
++    parakeet_context * ctx = nullptr;
++    int n_threads = 4;
++    std::string text;
++};
++
++static void tq_quiet(enum ggml_log_level level, const char * msg, void *) {
++    if (level >= GGML_LOG_LEVEL_WARN && getenv("TQ_ASR_QUIET") == nullptr) {
++        fputs(msg, stderr);
++    }
++}
++
++static void tq_setenv(const char * name, int on) {
++#if defined(_WIN32)
++    _putenv_s(name, on ? "1" : "0");
++#else
++    setenv(name, on ? "1" : "0", 1);
++#endif
++}
++
++// 2 = Parakeet + Whisper (tw_*). Python checks it to ask for a rebuild of an older library.
++TQ_API int tq_version(void) {
++    return 3;
++}
++
++// stream=1: encoder weights read from disk layer by layer (a few MB in RAM)
++TQ_API void * tq_open(const char * model_path, int n_threads, int stream) {
++    tq_setenv("PARAKEET_STREAM", stream);
++    if (getenv("TQ_ASR_VERBOSE") == nullptr) {
++        parakeet_log_set(tq_quiet, nullptr);
++    }
++    parakeet_context_params cp = parakeet_context_default_params();
++    cp.use_gpu = false;
++    parakeet_context * ctx = parakeet_init_from_file_with_params(model_path, cp);
++    if (!ctx) {
++        return nullptr;
++    }
++    auto * t = new tq_ctx();
++    t->ctx = ctx;
++    t->n_threads = n_threads > 0 ? n_threads : 4;
++    return t;
++}
++
++// mono 16 kHz float32 audio; the text stays valid until the next call
++TQ_API const char * tq_transcribe(void * handle, const float * samples, int n_samples) {
++    auto * t = (tq_ctx *) handle;
++    if (!t || !samples || n_samples <= 0) {
++        return "";
++    }
++    parakeet_full_params fp = parakeet_full_default_params(PARAKEET_SAMPLING_GREEDY);
++    fp.n_threads = t->n_threads;
++    if (parakeet_full(t->ctx, fp, samples, n_samples) != 0) {
++        return nullptr;
++    }
++    t->text.clear();
++    const int n = parakeet_full_n_segments(t->ctx);
++    for (int i = 0; i < n; ++i) {
++        t->text += parakeet_full_get_segment_text(t->ctx, i);
++    }
++    return t->text.c_str();
++}
++
++// languages: "it,en" (empty = no restriction). Returns the number of tokens excluded, -1 on error.
++TQ_API int tq_set_languages(void * handle, const char * languages) {
++    auto * t = (tq_ctx *) handle;
++    return t ? parakeet_set_languages(t->ctx, languages) : -1;
++}
++
++// words: one per line; boost: logit bonus (0 = off). Returns the number of words accepted, -1 on error.
++TQ_API int tq_set_hotwords(void * handle, const char * words, float boost) {
++    auto * t = (tq_ctx *) handle;
++    return t ? parakeet_set_hotwords(t->ctx, words, boost) : -1;
++}
++
++TQ_API void tq_close(void * handle) {
++    auto * t = (tq_ctx *) handle;
++    if (t) {
++        parakeet_free(t->ctx);
++        delete t;
++    }
++}
++
++// ---------------------------------------------------------------------------- Whisper
++
++struct tw_ctx {
++    whisper_context * ctx = nullptr;
++    int n_threads = 4;
++    std::string text;
++};
++
++static void tw_quiet(enum ggml_log_level level, const char * msg, void *) {
++    if (level >= GGML_LOG_LEVEL_WARN && getenv("TQ_ASR_QUIET") == nullptr) {
++        fputs(msg, stderr);
++    }
++}
++
++// Whisper on the CPU. stream=1: encoder weights read from disk layer by layer (2 slots of one layer in RAM)
++TQ_API void * tw_open(const char * model_path, int n_threads, int stream) {
++    tq_setenv("WHISPER_STREAM", stream);
++    if (getenv("TQ_ASR_VERBOSE") == nullptr) {
++        whisper_log_set(tw_quiet, nullptr);
++    }
++    whisper_context_params cp = whisper_context_default_params();
++    cp.use_gpu = false;
++    whisper_context * ctx = whisper_init_from_file_with_params(model_path, cp);
++    if (!ctx) {
++        return nullptr;
++    }
++    auto * t = new tw_ctx();
++    t->ctx = ctx;
++    t->n_threads = n_threads > 0 ? n_threads : 4;
++    return t;
++}
++
++// mono 16 kHz float32 audio. language: "it", "en", … or "" for automatic detection; prompt: initial prompt
++// (vocabulary) or "". The text stays valid until the next call.
++TQ_API const char * tw_transcribe(void * handle, const float * samples, int n_samples, const char * language,
++                                  const char * prompt) {
++    auto * t = (tw_ctx *) handle;
++    if (!t || !samples || n_samples <= 0) {
++        return "";
++    }
++    // beam search like whisper-cli: the encoder (one 30 s window per call) dominates the time anyway
++    whisper_full_params fp = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
++    fp.beam_search.beam_size = 5;
++    fp.n_threads        = t->n_threads;
++    fp.print_progress   = false;
++    fp.print_realtime   = false;
++    fp.print_timestamps = false;
++    fp.print_special    = false;
++    fp.no_context       = true;
++    fp.single_segment   = false;
++    fp.language         = (language && *language) ? language : "auto";
++    fp.detect_language  = false;
++    fp.initial_prompt   = (prompt && *prompt) ? prompt : nullptr;
++    if (whisper_full(t->ctx, fp, samples, n_samples) != 0) {
++        return nullptr;
++    }
++    t->text.clear();
++    const int n = whisper_full_n_segments(t->ctx);
++    for (int i = 0; i < n; ++i) {
++        t->text += whisper_full_get_segment_text(t->ctx, i);
++    }
++    return t->text.c_str();
++}
++
++TQ_API void tw_close(void * handle) {
++    auto * t = (tw_ctx *) handle;
++    if (t) {
++        whisper_free(t->ctx);
++        delete t;
++    }
++}
+diff --git a/include/parakeet.h b/include/parakeet.h
+index c10442d..bce6fde 100644
+--- a/include/parakeet.h
++++ b/include/parakeet.h
+@@ -156,6 +156,14 @@ extern "C" {
+                      parakeet_token * tokens,
+                                int   n_max_tokens);
+ 
++    // Taccuino: restricts the output to the given languages ("it,en": the letters each one needs, plus ASCII).
++    // Empty or unsupported = no restriction. Returns the number of tokens excluded.
++    PARAKEET_API int parakeet_set_languages(struct parakeet_context * ctx, const char * languages);
++
++    // Taccuino: biases the decoder towards these words/phrases (one per line). boost <= 0 removes them.
++    // Returns the number of words accepted.
++    PARAKEET_API int parakeet_set_hotwords(struct parakeet_context * ctx, const char * words, float boost);
++
+     // Return the number of tokens in the provided text
+     // Equivalent to: -parakeet_tokenize(ctx, text, NULL, 0)
+     int parakeet_token_count(struct parakeet_context * ctx, const char * text);
+diff --git a/src/parakeet.cpp b/src/parakeet.cpp
+index 50dd657..76c3d28 100644
+--- a/src/parakeet.cpp
++++ b/src/parakeet.cpp
+@@ -30,6 +30,32 @@
+ #include <codecvt>
+ #endif
+ 
++#include "tq-weight-stream.h"
++
++using parakeet_stream_rec = tq_stream_rec;
++using parakeet_stream     = tq_stream;
++
++// set by parakeet_init_from_file_* before loading (streaming needs a file)
++static std::string     g_stream_path;
++static std::ifstream * g_stream_fin = nullptr;
++
++// graph callback. The output of layer i-1 is renamed "enc_<i>_res" at the start of layer i:
++// when that node is computed layer i-1 is done, its slot is free and layer i+1 is loaded there.
++static bool parakeet_stream_eval_cb(struct ggml_tensor * t, bool ask, void * user_data) {
++    int il = -1;
++    char tail[8] = { 0 };
++    const bool hit = sscanf(ggml_get_name(t), "enc_%d_%7s", &il, tail) == 2 && strcmp(tail, "res") == 0 && il >= 1;
++    if (ask) {
++        return hit;
++    }
++    if (hit) {
++        auto * st = (parakeet_stream *) user_data;
++        st->wait();         // layer il must be ready before it is computed
++        st->start(il + 1);  // into the slot of layer il-1, just finished
++    }
++    return true;
++}
++
+ #if defined(PARAKEET_BIG_ENDIAN)
+ template<typename T>
+ static T byteswap(T value) {
+@@ -387,6 +413,8 @@ struct parakeet_model {
+ 
+     int n_loaded = 0;
+     std::map<std::string, struct ggml_tensor *> tensors;
++
++    parakeet_stream stream;
+ };
+ 
+ struct parakeet_lstm_state_layer {
+@@ -523,6 +551,12 @@ struct parakeet_context {
+     parakeet_mel_cache mel_cache;
+ 
+     std::string path_model;
++
++    // Taccuino: language restriction and hotword boosting (both applied to the joint logits, see parakeet_decode)
++    std::vector<uint8_t> token_allowed;  // per token: 1 = may be emitted; empty = no restriction
++    struct hotword_node { std::map<int, int> next; };
++    std::vector<hotword_node> hotwords;  // trie of token sequences; node 0 is the root; empty = no hotwords
++    float hotword_boost = 0.0f;
+ };
+ 
+ struct parakeet_global {
+@@ -1272,6 +1306,43 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+ 
+     model.layers.resize(n_audio_layer);
+ 
++    // weight streaming: only if requested and if the model comes from a file
++    auto & stream = model.stream;
++    {
++        const char * env = getenv("PARAKEET_STREAM");
++        stream.enabled = env && atoi(env) > 0 && g_stream_fin != nullptr;
++        const char * keep = getenv("PARAKEET_STREAM_KEEP_CACHE");
++        stream.drop_cache = !(keep && atoi(keep) > 0);
++        if (stream.enabled) {
++            ggml_init_params sp = {
++                /*.mem_size   =*/ (size_t) (16 * n_audio_layer) * ggml_tensor_overhead(),
++                /*.mem_buffer =*/ nullptr,
++                /*.no_alloc   =*/ true,
++            };
++            stream.ctx = ggml_init(sp);
++            stream.n_layer = n_audio_layer;
++            stream.layers.resize(n_audio_layer);
++            PARAKEET_LOG_INFO("%s: encoder weight streaming on (2 slots of one layer)\n", __func__);
++        }
++    }
++
++    // the large matrices of a layer: when streamed they have no memory of their own
++    auto create_layer_w = [&](parakeet_tensor type, ggml_tensor * meta, int il) -> ggml_tensor * {
++        if (!stream.enabled) {
++            return create_tensor(type, meta, il);
++        }
++        if (!stream.buft) {
++            stream.buft = select_weight_buft(hparams, meta, PARAKEET_TENSOR_INFO.at(type), buft_list);
++        }
++        ggml_tensor * tensor = ggml_dup_tensor(stream.ctx, meta);
++        wctx.model.tensors[format(PARAKEET_TENSOR_NAMES.at(type), il)] = tensor;
++        stream.index[tensor] = { il, (int) stream.layers[il].size() };
++        parakeet_stream_rec rec;
++        rec.t = tensor;
++        stream.layers[il].push_back(rec);
++        return tensor;
++    };
++
+     // Encoder pre_encode
+     const int n_subsampling_channels = hparams.n_subsampling_channels;
+     const int n_pre_enc_features     = (hparams.n_mels / hparams.subsampling_factor) * n_subsampling_channels;
+@@ -1312,9 +1383,9 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+         // Feed forward 1
+         layer.norm_ff1_w    = create_tensor(PARAKEET_TENSOR_ENC_NORM_FF1_WEIGHT, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         layer.norm_ff1_b    = create_tensor(PARAKEET_TENSOR_ENC_NORM_FF1_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+-        layer.ff1_linear1_w = create_tensor(PARAKEET_TENSOR_ENC_FF1_LINEAR1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
++        layer.ff1_linear1_w = create_layer_w(PARAKEET_TENSOR_ENC_FF1_LINEAR1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
+         ggml_format_name(layer.ff1_linear1_w, "enc_%d_ff1_linear1_w", i);
+-        layer.ff1_linear2_w = create_tensor(PARAKEET_TENSOR_ENC_FF1_LINEAR2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
++        layer.ff1_linear2_w = create_layer_w(PARAKEET_TENSOR_ENC_FF1_LINEAR2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
+         ggml_format_name(layer.ff1_linear2_w, "enc_%d_ff1_linear2_w", i);
+ 
+         // Convolution module
+@@ -1322,7 +1393,7 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+         ggml_format_name(layer.norm_conv_w, "enc_%d_norm_conv_w", i);
+         layer.norm_conv_b         = create_tensor(PARAKEET_TENSOR_ENC_NORM_CONV_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         ggml_format_name(layer.norm_conv_b, "enc_%d_norm_conv_b", i);
+-        layer.conv_pw1_w          = create_tensor(PARAKEET_TENSOR_ENC_CONV_PW1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 2*n_audio_state), i);
++        layer.conv_pw1_w          = create_layer_w(PARAKEET_TENSOR_ENC_CONV_PW1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 2*n_audio_state), i);
+         ggml_format_name(layer.conv_pw1_w, "enc_%d_conv_pw1_w", i);
+         layer.conv_dw_w           = create_tensor(PARAKEET_TENSOR_ENC_CONV_DW_WEIGHT, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hparams.n_conv_kernel, n_audio_state), i);
+         ggml_format_name(layer.conv_dw_w, "enc_%d_conv_dw_w", i);
+@@ -1334,7 +1405,7 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+         layer.conv_bn_var         = create_tensor(PARAKEET_TENSOR_ENC_CONV_BN_VAR, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         ggml_format_name(layer.conv_bn_var, "enc_%d_conv_bn_var", i);
+         layer.conv_bn_num_batches = create_tensor(PARAKEET_TENSOR_ENC_CONV_BN_NUM_BATCHES, ggml_new_tensor_1d(ctx, GGML_TYPE_I32, 1), i);
+-        layer.conv_pw2_w          = create_tensor(PARAKEET_TENSOR_ENC_CONV_PW2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++        layer.conv_pw2_w          = create_layer_w(PARAKEET_TENSOR_ENC_CONV_PW2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+         ggml_format_name(layer.conv_pw2_w, "enc_%d_conv_pw2_w", i);
+ 
+         // Self attention
+@@ -1342,18 +1413,18 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+         layer.norm_attn_b      = create_tensor(PARAKEET_TENSOR_ENC_NORM_ATTN_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         layer.attn_pos_bias_u  = create_tensor(PARAKEET_TENSOR_ENC_ATTN_POS_BIAS_U, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hparams.n_audio_state / hparams.n_audio_head, hparams.n_audio_head), i);
+         layer.attn_pos_bias_v  = create_tensor(PARAKEET_TENSOR_ENC_ATTN_POS_BIAS_V, ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hparams.n_audio_state / hparams.n_audio_head, hparams.n_audio_head), i);
+-        layer.attn_q_w         = create_tensor(PARAKEET_TENSOR_ENC_ATTN_Q_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+-        layer.attn_k_w         = create_tensor(PARAKEET_TENSOR_ENC_ATTN_K_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+-        layer.attn_v_w         = create_tensor(PARAKEET_TENSOR_ENC_ATTN_V_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+-        layer.attn_out_w       = create_tensor(PARAKEET_TENSOR_ENC_ATTN_OUT_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++        layer.attn_q_w         = create_layer_w(PARAKEET_TENSOR_ENC_ATTN_Q_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++        layer.attn_k_w         = create_layer_w(PARAKEET_TENSOR_ENC_ATTN_K_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++        layer.attn_v_w         = create_layer_w(PARAKEET_TENSOR_ENC_ATTN_V_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++        layer.attn_out_w       = create_layer_w(PARAKEET_TENSOR_ENC_ATTN_OUT_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+         layer.attn_pos_w       = create_tensor(PARAKEET_TENSOR_ENC_ATTN_POS_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+         ggml_format_name(layer.attn_pos_w, "enc_%d_attn_pos_w", i);
+ 
+         // Feed forward 2
+         layer.norm_ff2_w    = create_tensor(PARAKEET_TENSOR_ENC_NORM_FF2_WEIGHT, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         layer.norm_ff2_b    = create_tensor(PARAKEET_TENSOR_ENC_NORM_FF2_BIAS, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+-        layer.ff2_linear1_w = create_tensor(PARAKEET_TENSOR_ENC_FF2_LINEAR1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
+-        layer.ff2_linear2_w = create_tensor(PARAKEET_TENSOR_ENC_FF2_LINEAR2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
++        layer.ff2_linear1_w = create_layer_w(PARAKEET_TENSOR_ENC_FF2_LINEAR1_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
++        layer.ff2_linear2_w = create_layer_w(PARAKEET_TENSOR_ENC_FF2_LINEAR2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
+ 
+         // Output norm
+         layer.norm_out_w = create_tensor(PARAKEET_TENSOR_ENC_NORM_OUT_WEIGHT, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+@@ -1489,6 +1560,20 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+                 return false;
+             }
+ 
++            if (wctx.model.stream.enabled) {
++                auto it = wctx.model.stream.index.find(tensor);
++                if (it != wctx.model.stream.index.end()) {
++                    // streamed: note where it is in the file and skip the bytes
++                    auto & rec = wctx.model.stream.layers[it->second.first][it->second.second];
++                    rec.off    = (size_t) g_stream_fin->tellg();
++                    rec.nbytes = ggml_nbytes(tensor);
++                    g_stream_fin->seekg((std::streamoff) rec.nbytes, std::ios::cur);
++                    total_size += rec.nbytes;
++                    n_loaded++;
++                    continue;
++                }
++            }
++
+             if (ggml_backend_buffer_is_host(tensor->buffer)) {
+                 // for the CPU and Metal backend, we can read directly into the tensor
+                 loader->read(loader->context, tensor->data, ggml_nbytes(tensor));
+@@ -1521,6 +1606,56 @@ static bool parakeet_model_load(struct parakeet_model_loader * loader, parakeet_
+         ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+     }
+ 
++    // streaming: two slots as large as the largest layer; each layer points to slot il%2
++    if (wctx.model.stream.enabled) {
++        auto & st = wctx.model.stream;
++        ggml_backend_buffer_type_t buft = st.buft ? st.buft : ggml_backend_cpu_buffer_type();
++        if (getenv("PARAKEET_STREAM_NOREPACK")) {
++            buft = ggml_backend_cpu_buffer_type();
++        }
++        PARAKEET_LOG_INFO("%s: streaming: slot type %s\n", __func__, ggml_backend_buft_name(buft));
++        const size_t align = ggml_backend_buft_get_alignment(buft);
++        size_t slot_size = 0;
++        size_t streamed  = 0;
++        for (auto & layer : st.layers) {
++            size_t sz = 0;
++            for (auto & r : layer) {
++                sz += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, r.t), align);
++                streamed += r.nbytes;
++            }
++            slot_size = std::max(slot_size, sz);
++        }
++        for (int s = 0; s < 2; ++s) {
++            st.slot[s] = ggml_backend_buft_alloc_buffer(buft, slot_size);
++            if (!st.slot[s]) {
++                PARAKEET_LOG_ERROR("%s: cannot allocate the streaming slot\n", __func__);
++                return false;
++            }
++            ggml_backend_buffer_set_usage(st.slot[s], GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        }
++        for (int il = 0; il < st.n_layer; ++il) {
++            ggml_backend_buffer_t b = st.slot[il % 2];
++            char * base = (char *) ggml_backend_buffer_get_base(b);
++            size_t off = 0;
++            for (auto & r : st.layers[il]) {
++                if (ggml_backend_tensor_alloc(b, r.t, base + off) != GGML_STATUS_SUCCESS) {
++                    PARAKEET_LOG_ERROR("%s: cannot assign the tensor to the slot\n", __func__);
++                    return false;
++                }
++                off += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, r.t), align);
++            }
++        }
++        if (!st.file.open(g_stream_path)) {
++            PARAKEET_LOG_ERROR("%s: cannot open '%s' for streaming\n", __func__, g_stream_path.c_str());
++            return false;
++        }
++        if (st.drop_cache) {
++            st.file.drop(0, 0); // drop from the cache the bytes read while loading (0 = the whole file)
++        }
++        PARAKEET_LOG_INFO("%s: streaming: %.1f MB of the encoder on disk, 2 slots of %.1f MB in RAM\n",
++                __func__, streamed / 1e6, slot_size / 1e6);
++    }
++
+     wctx.t_load_us = ggml_time_us() - t_start_us;
+ 
+     return true;
+@@ -1963,6 +2098,7 @@ static struct ggml_cgraph * parakeet_build_graph_encode(parakeet_context & pctx,
+ 
+         cur = ggml_norm(ctx0, cur, hparams.eps);
+         cur = ggml_add(ctx0, ggml_mul(ctx0, cur, layer.norm_out_w), layer.norm_out_b);
++        ggml_format_name(cur, "enc_%d_out", il); // used by weight streaming
+     }
+ 
+     ggml_set_name(cur, "encoder_out");
+@@ -2094,7 +2230,20 @@ static bool parakeet_encode_internal(
+         ggml_backend_tensor_set(rel_pos_t, pos.data(), 0, pos.size() * sizeof(float));
+     }
+ 
+-    if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
++    auto & stream = pctx.model.stream;
++    if (stream.enabled) {
++        stream.begin();
++        ggml_backend_sched_set_eval_callback(sched, parakeet_stream_eval_cb, &stream);
++    }
++
++    const bool ok = ggml_graph_compute_helper(sched, gf, n_threads);
++
++    if (stream.enabled) {
++        stream.wait();
++        ggml_backend_sched_set_eval_callback(sched, nullptr, nullptr);
++    }
++
++    if (!ok) {
+         return false;
+     }
+ 
+@@ -2522,6 +2671,11 @@ static bool parakeet_decode(
+     // Start with the blank token (8192)
+     parakeet_token last_token = blank_id;
+ 
++    // hotword trie: node reached by the tokens emitted so far, and frames of silence since the last token
++    int hw_node = 0;
++    int hw_blank_frames = 0;
++    const bool use_hotwords = !pctx.hotwords.empty() && pctx.hotword_boost > 0.0f;
++
+     PARAKEET_LOG_DEBUG("parakeet_decode: starting decode with n_frames=%d\n", n_frames);
+ 
+     batch.n_tokens  = 1;
+@@ -2558,6 +2712,25 @@ static bool parakeet_decode(
+ 
+         const int64_t t_start_sample_us = ggml_time_us();
+ 
++        // language restriction: tokens of other languages cannot be emitted
++        for (size_t i = 0; i < pctx.token_allowed.size(); ++i) {
++            if (!pctx.token_allowed[i]) {
++                pstate.logits[i] = -1e30f;
++            }
++        }
++        // hotwords: the tokens that start a hotword, or continue the one being matched, get a bonus
++        if (use_hotwords) {
++            const float b = pctx.hotword_boost;
++            for (const auto & kv : pctx.hotwords[0].next) {
++                pstate.logits[kv.first] += b;
++            }
++            if (hw_node != 0) {
++                for (const auto & kv : pctx.hotwords[hw_node].next) {
++                    pstate.logits[kv.first] += 2.0f * b;
++                }
++            }
++        }
++
+         // find the best token (greedy).
+         // TODO: implement beam search?
+         int best_token = 0;
+@@ -2587,6 +2760,10 @@ static bool parakeet_decode(
+             if (duration == 0) {
+                 duration = 1;
+             }
++            hw_blank_frames += duration;
++            if (hw_blank_frames > 6) {  // ~0.5 s of silence: the hotword being matched is abandoned
++                hw_node = 0;
++            }
+             // skip forward by duration time frames.
+             t += duration;
+             // reset symbols emitted counter
+@@ -2596,6 +2773,20 @@ static bool parakeet_decode(
+         }
+ 
+         // Emit non-blank token at current frame t.
++        if (use_hotwords) {
++            hw_blank_frames = 0;
++            const auto & nx = pctx.hotwords[hw_node].next;
++            auto it = nx.find(best_token);
++            if (it == nx.end()) {
++                it = pctx.hotwords[0].next.find(best_token);
++                hw_node = it == pctx.hotwords[0].next.end() ? 0 : it->second;
++            } else {
++                hw_node = it->second;
++            }
++            if (pctx.hotwords[hw_node].next.empty()) {  // hotword complete
++                hw_node = 0;
++            }
++        }
+         pstate.decoded_tokens.push_back(best_token);
+         pstate.t_sample_us += ggml_time_us() - t_start_sample_us;
+         pstate.n_sample++;
+@@ -3086,8 +3277,13 @@ struct parakeet_context * parakeet_init_from_file_with_params_no_state(const cha
+         fin->close();
+     };
+ 
++    g_stream_path = path_model;
++    g_stream_fin  = &fin;
++
+     auto ctx = parakeet_init_with_params_no_state(&loader, params);
+ 
++    g_stream_fin = nullptr;
++
+     if (ctx) {
+         ctx->path_model = path_model;
+     }
+@@ -3348,6 +3544,123 @@ int parakeet_tokenize(struct parakeet_context * ctx, const char * text, parakeet
+     return res.size();
+ }
+ 
++// Decodes the next UTF-8 code point of s at position i (advances i).
++static uint32_t utf8_next(const std::string & s, size_t & i) {
++    const unsigned char c = s[i];
++    const int n = utf8_codepoint_len(c);
++    if (n == 1 || i + n > s.size()) { ++i; return c; }
++    uint32_t cp = c & (0xFF >> (n + 1));
++    for (int k = 1; k < n; ++k) cp = (cp << 6) | (s[i + k] & 0x3F);
++    i += n;
++    return cp;
++}
++
++// Letters beyond ASCII that each language needs. English needs none.
++static const char * language_letters(const std::string & lang) {
++    if (lang == "en") return "";
++    if (lang == "it") return "\xC3\xA0\xC3\xA8\xC3\xA9\xC3\xAC\xC3\xAD\xC3\xB2\xC3\xB3\xC3\xB9\xC3\xBA"   // aeeiioouu with accents
++                             "\xC3\x80\xC3\x88\xC3\x89\xC3\x8C\xC3\x92\xC3\x99";                       // capitals
++    return nullptr;
++}
++
++int parakeet_set_languages(struct parakeet_context * ctx, const char * languages) {
++    ctx->token_allowed.clear();
++    std::set<uint32_t> ok = {
++        0x2581,                                  // SentencePiece space
++        0x2018, 0x2019, 0x201C, 0x201D,          // curly quotes
++        0x2013, 0x2014, 0x2026, 0xA0, 0xB0, 0x20AC, 0xA3,  // dashes, ellipsis, nbsp, degree, euro, pound
++    };
++    std::string list = languages ? languages : "";
++    for (auto & ch : list) ch = (ch == ';' || ch == ' ') ? ',' : (char) std::tolower((unsigned char) ch);
++    size_t n_lang = 0;
++    for (size_t pos = 0; pos <= list.size();) {
++        size_t e = list.find(',', pos);
++        if (e == std::string::npos) e = list.size();
++        const std::string lang = list.substr(pos, e - pos);
++        pos = e + 1;
++        if (lang.empty()) continue;
++        const char * letters = language_letters(lang);
++        if (!letters) {
++            PARAKEET_LOG_WARN("%s: language '%s' is not supported for the restriction: all tokens allowed\n", __func__, lang.c_str());
++            return 0;
++        }
++        const std::string l = letters;
++        for (size_t i = 0; i < l.size();) ok.insert(utf8_next(l, i));
++        ++n_lang;
++    }
++    if (n_lang == 0) return 0;
++
++    const int n_vocab = ctx->model.hparams.n_vocab;
++    std::vector<uint8_t> allowed(n_vocab, 1);
++    int masked = 0;
++    for (int id = 0; id < n_vocab; ++id) {
++        const auto it = ctx->vocab.id_to_token.find(id);
++        if (it == ctx->vocab.id_to_token.end() || is_sentencepiece_control(it->second)) continue;
++        const std::string & piece = it->second;
++        bool good = true;
++        if (piece.size() == 6 && piece.compare(0, 3, "<0x") == 0) {  // byte-fallback piece: only ASCII bytes
++            good = std::strtol(piece.c_str() + 3, nullptr, 16) < 0x80;
++        } else {
++            for (size_t i = 0; i < piece.size() && good;) {
++                const uint32_t cp = utf8_next(piece, i);
++                good = cp < 0x80 || ok.count(cp) > 0;
++            }
++        }
++        if (!good) { allowed[id] = 0; ++masked; }
++    }
++    ctx->token_allowed = std::move(allowed);
++    PARAKEET_LOG_INFO("%s: languages '%s': %d of %d tokens excluded\n", __func__, list.c_str(), masked, n_vocab);
++    return masked;
++}
++
++int parakeet_set_hotwords(struct parakeet_context * ctx, const char * words, float boost) {
++    ctx->hotwords.clear();
++    ctx->hotword_boost = boost;
++    if (!words || boost <= 0.0f) return 0;
++    ctx->hotwords.emplace_back();  // root
++    int n_words = 0;
++    const std::string all = words;
++    for (size_t pos = 0; pos < all.size();) {
++        size_t e = all.find('\n', pos);
++        if (e == std::string::npos) e = all.size();
++        std::string w = all.substr(pos, e - pos);
++        pos = e + 1;
++        while (!w.empty() && std::isspace((unsigned char) w.back()))  w.pop_back();
++        while (!w.empty() && std::isspace((unsigned char) w.front())) w.erase(w.begin());
++        if (w.size() < 3) continue;
++        // the model writes mid-sentence words in lower case and sentence-initial ones capitalised
++        std::string lower = w;
++        for (auto & ch : lower) ch = (char) std::tolower((unsigned char) ch);
++        std::string cap = lower;
++        cap[0] = (char) std::toupper((unsigned char) cap[0]);
++        bool added = false;
++        for (const std::string & v : std::set<std::string>{w, lower, cap}) {
++            const auto toks = tokenize(ctx->vocab, v);
++            bool ok = !toks.empty();
++            for (int t : toks) {
++                if (t == ctx->vocab.token_unk || (!ctx->token_allowed.empty() && !ctx->token_allowed[t])) ok = false;
++            }
++            if (!ok) continue;
++            int node = 0;
++            for (int t : toks) {
++                auto it = ctx->hotwords[node].next.find(t);
++                if (it == ctx->hotwords[node].next.end()) {
++                    ctx->hotwords.emplace_back();
++                    const int id = (int) ctx->hotwords.size() - 1;
++                    ctx->hotwords[node].next[t] = id;
++                    node = id;
++                } else {
++                    node = it->second;
++                }
++            }
++            added = true;
++        }
++        if (added) ++n_words;
++    }
++    PARAKEET_LOG_INFO("%s: %d hotwords, boost %.2f\n", __func__, n_words, boost);
++    return n_words;
++}
++
+ int parakeet_token_count(struct parakeet_context * ctx, const char * text) {
+     return -parakeet_tokenize(ctx, text, NULL, 0);
+ }
+@@ -3454,6 +3767,11 @@ void parakeet_print_timings(struct parakeet_context * ctx) {
+ 
+     PARAKEET_LOG_INFO("\n");
+     PARAKEET_LOG_INFO("%s:     load time = %8.2f ms\n", __func__, ctx->t_load_us / 1000.0f);
++    if (ctx->model.stream.enabled) {
++        const auto & st = ctx->model.stream;
++        PARAKEET_LOG_INFO("%s:   stream io = %8.2f ms (compute waited %8.2f ms), %.1f MB read\n", __func__,
++                st.t_io_us / 1000.0f, st.t_wait_us / 1000.0f, st.bytes_read / 1e6);
++    }
+     if (ctx->state != nullptr) {
+ 
+         const int32_t n_sample  = std::max(1, ctx->state->n_sample);
+diff --git a/src/tq-weight-stream.h b/src/tq-weight-stream.h
+new file mode 100644
+index 0000000..f7423dd
+--- /dev/null
++++ b/src/tq-weight-stream.h
+@@ -0,0 +1,196 @@
++#pragma once
++// Taccuino: encoder weight streaming from disk (see the comment below).
++
++#include "ggml.h"
++#include "ggml-backend.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <map>
++#include <string>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#if defined(_WIN32)
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++
++// model file access for streaming: read at a given offset, no shared seek
++struct tq_stream_file {
++#if defined(_WIN32)
++    HANDLE h = INVALID_HANDLE_VALUE;
++
++    bool open(const std::string & path) {
++        int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
++        std::wstring w(n > 0 ? n : 1, L'\0');
++        MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
++        // SEQUENTIAL_SCAN: the Windows cache frees these pages first (and it stays available memory anyway)
++        h = CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
++                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
++        return h != INVALID_HANDLE_VALUE;
++    }
++    long long read_at(void * dst, size_t n, size_t off) {
++        OVERLAPPED ov = {};
++        ov.Offset     = (DWORD) (off & 0xFFFFFFFFull);
++        ov.OffsetHigh = (DWORD) ((unsigned long long) off >> 32);
++        DWORD got = 0;
++        const DWORD want = (DWORD) std::min<size_t>(n, 1u << 30);
++        if (!ReadFile(h, dst, want, &got, &ov)) {
++            return -1;
++        }
++        return (long long) got;
++    }
++    void drop(size_t, size_t) {} // Windows has no per-range equivalent
++    void close() {
++        if (h != INVALID_HANDLE_VALUE) {
++            CloseHandle(h);
++            h = INVALID_HANDLE_VALUE;
++        }
++    }
++#else
++    int fd = -1;
++
++    bool open(const std::string & path) {
++        fd = ::open(path.c_str(), O_RDONLY);
++        return fd >= 0;
++    }
++    long long read_at(void * dst, size_t n, size_t off) {
++        return (long long) pread(fd, dst, n, (off_t) off);
++    }
++    void drop(size_t off, size_t n) {
++#if defined(POSIX_FADV_DONTNEED)
++        posix_fadvise(fd, (off_t) off, (off_t) n, POSIX_FADV_DONTNEED); // drop from the page cache
++#else
++        (void) off; (void) n;
++#endif
++    }
++    void close() {
++        if (fd >= 0) {
++            ::close(fd);
++            fd = -1;
++        }
++    }
++#endif
++};
++
++// ---------------------------------------------------------------------------
++// Layer-by-layer streaming of encoder weights, shared by Parakeet (PARAKEET_STREAM=1) and Whisper
++// (WHISPER_STREAM=1). Added for Taccuino.
++//
++// The large matrices of each encoder layer do NOT stay in RAM: there are two "slots" as large
++// as one layer. While the CPU computes layer i (slot i%2), a thread reads layer i+1 from the file
++// into the other slot; at the end of layer i its slot is freed and the read of i+2 starts.
++// After each read the kernel is asked not to keep that data in cache (POSIX_FADV_DONTNEED),
++// so the weights do not take RAM even as page cache.
++// The layer's small tensors (norms, biases, …) stay
++// in RAM: some are used by operations that do not depend on the activation, and the graph
++// could run them before the layer has been read.
++// ---------------------------------------------------------------------------
++struct tq_stream_rec {
++    struct ggml_tensor * t = nullptr;
++    size_t off    = 0; // offset in the file
++    size_t nbytes = 0;
++};
++
++struct tq_stream {
++    bool enabled = false;
++    tq_stream_file file;
++    bool drop_cache = true;
++    int  n_layer = 0;
++
++    ggml_context * ctx = nullptr;                          // metadata of the streamed tensors
++    std::vector<std::vector<tq_stream_rec>> layers;  // per layer
++    std::map<const ggml_tensor *, std::pair<int, int>> index; // tensor -> (layer, position)
++
++    ggml_backend_buffer_t slot[2] = { nullptr, nullptr };
++    int in_slot[2] = { -1, -1 };                           // which layer is loaded in each slot
++    std::thread th;
++    std::vector<char> tmp;                                 // read buffer (only for repacked slots)
++    ggml_backend_buffer_type_t buft = nullptr;             // buffer type chosen for the matrices
++
++    int64_t t_io_us   = 0; // time spent reading (in the reader thread)
++    int64_t t_wait_us = 0; // time the computation waited for the read
++    size_t  bytes_read = 0;
++
++    void load_layer(int il) {
++        const int64_t t0 = ggml_time_us();
++        for (auto & r : layers[il]) {
++            const bool direct = ggml_backend_buffer_is_host(r.t->buffer);
++            if (!direct) {
++                tmp.resize(r.nbytes);
++            }
++            char * dst = direct ? (char *) r.t->data : tmp.data();
++            size_t done = 0;
++            while (done < r.nbytes) {
++                long long n = file.read_at(dst + done, r.nbytes - done, r.off + done);
++                if (n <= 0) {
++                    fprintf(stderr, "tq_stream: read failed (layer %d)\n", il);
++                    abort();
++                }
++                done += (size_t) n;
++            }
++            if (!direct) {
++                ggml_backend_tensor_set(r.t, tmp.data(), 0, r.nbytes); // repack for the CPU
++            }
++            if (drop_cache) {
++                file.drop(r.off, r.nbytes);
++            }
++            bytes_read += r.nbytes;
++        }
++        in_slot[il % 2] = il;
++        t_io_us += ggml_time_us() - t0;
++    }
++
++    void start(int il) {
++        if (il >= n_layer || in_slot[il % 2] == il) {
++            return;
++        }
++        th = std::thread([this, il]() { load_layer(il); });
++    }
++
++    void wait() {
++        if (th.joinable()) {
++            const int64_t t0 = ggml_time_us();
++            th.join();
++            t_wait_us += ggml_time_us() - t0;
++        }
++    }
++
++    // before computing the encoder: layer 0 ready, layer 1 on its way
++    void begin() {
++        wait();
++        if (in_slot[0] != 0) {
++            const int64_t t0 = ggml_time_us();
++            load_layer(0);
++            t_wait_us += ggml_time_us() - t0;
++        }
++        start(1);
++    }
++
++    ~tq_stream() {
++        if (th.joinable()) {
++            th.join();
++        }
++        file.close();
++        for (auto & b : slot) {
++            if (b) {
++                ggml_backend_buffer_free(b);
++            }
++        }
++        if (ctx) {
++            ggml_free(ctx);
++        }
++    }
++};
++
+diff --git a/src/whisper.cpp b/src/whisper.cpp
+index c07f485..295d0a4 100644
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -1,3 +1,6 @@
++#if defined(_MSC_VER) && !defined(_USE_MATH_DEFINES)
++#define _USE_MATH_DEFINES // M_PI: must come before the first <math.h> (MSVC)
++#endif
+ #include "whisper.h"
+ #include "whisper-arch.h"
+ #include "whisper-logging.h"
+@@ -21,6 +24,7 @@
+ #include "vitisai/whisper-vitisai-encoder.h"
+ #endif
+ 
++#include "tq-weight-stream.h" // Taccuino
+ #include <atomic>
+ #include <algorithm>
+ #include <cassert>
+@@ -701,6 +705,8 @@ struct whisper_kv_cache {
+ struct whisper_model {
+     e_model type = MODEL_UNKNOWN;
+ 
++    tq_stream stream; // Taccuino: encoder weight streaming (WHISPER_STREAM=1)
++
+     whisper_hparams hparams;
+     whisper_filters filters;
+ 
+@@ -1491,6 +1497,27 @@ static ggml_backend_buffer_type_t select_weight_buft(const whisper_hparams & hpa
+ //
+ // see the convert-pt-to-ggml.py script for details
+ //
++// Taccuino: set by whisper_init_from_file_with_params_no_state before loading (streaming needs a file)
++static std::string     g_wstream_path;
++static std::ifstream * g_wstream_fin = nullptr;
++
++// graph callback. The first node of encoder layer i is named "wenc_<i>_in" and depends on the output of
++// layer i-1: when it is computed layer i-1 is done, its slot is free and layer i+1 is loaded there.
++static bool whisper_stream_eval_cb(struct ggml_tensor * t, bool ask, void * user_data) {
++    int il = -1;
++    char tail[4] = { 0 };
++    const bool hit = sscanf(ggml_get_name(t), "wenc_%d_%3s", &il, tail) == 2 && strcmp(tail, "in") == 0 && il >= 1;
++    if (ask) {
++        return hit;
++    }
++    if (hit) {
++        auto * st = (tq_stream *) user_data;
++        st->wait();         // layer il must be ready before it is computed
++        st->start(il + 1);  // into the slot of layer il-1, just finished
++    }
++    return true;
++}
++
+ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_context & wctx) {
+     WHISPER_LOG_INFO("%s: loading model\n", __func__);
+ 
+@@ -1741,6 +1768,43 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+         return tensor;
+     };
+ 
++    // Taccuino: encoder weight streaming, only if requested, on the CPU and if the model comes from a file
++    auto & stream = model.stream;
++    {
++        const char * env = getenv("WHISPER_STREAM");
++        stream.enabled = env && atoi(env) > 0 && g_wstream_fin != nullptr && !wctx.params.use_gpu;
++        const char * keep = getenv("WHISPER_STREAM_KEEP_CACHE");
++        stream.drop_cache = !(keep && atoi(keep) > 0);
++        if (stream.enabled) {
++            ggml_init_params sp = {
++                /*.mem_size   =*/ (size_t) (8 * n_audio_layer) * ggml_tensor_overhead(),
++                /*.mem_buffer =*/ nullptr,
++                /*.no_alloc   =*/ true,
++            };
++            stream.ctx = ggml_init(sp);
++            stream.n_layer = n_audio_layer;
++            stream.layers.resize(n_audio_layer);
++            WHISPER_LOG_INFO("%s: encoder weight streaming on (2 slots of one layer)\n", __func__);
++        }
++    }
++
++    // the large matrices of an encoder layer: when streamed they have no memory of their own
++    auto create_layer_w = [&](asr_tensor type, ggml_tensor * meta, int il) -> ggml_tensor * {
++        if (!stream.enabled) {
++            return create_tensor(type, ASR_SYSTEM_ENCODER, meta, il);
++        }
++        if (!stream.buft) {
++            stream.buft = select_weight_buft(hparams, meta, ASR_TENSOR_INFO.at(type), buft_list);
++        }
++        ggml_tensor * tensor = ggml_dup_tensor(stream.ctx, meta);
++        model.tensors[format(ASR_TENSOR_NAMES.at(ASR_SYSTEM_ENCODER).at(type), il)] = tensor;
++        stream.index[tensor] = { il, (int) stream.layers[il].size() };
++        tq_stream_rec rec;
++        rec.t = tensor;
++        stream.layers[il].push_back(rec);
++        return tensor;
++    };
++
+ 
+     // prepare tensors for the weights
+     {
+@@ -1787,24 +1851,24 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+             layer.mlp_ln_w = create_tensor(ASR_TENSOR_MLP_LN_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+             layer.mlp_ln_b = create_tensor(ASR_TENSOR_MLP_LN_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32,   n_audio_state), i);
+ 
+-            layer.mlp_0_w = create_tensor(ASR_TENSOR_MLP_0_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
++            layer.mlp_0_w = create_layer_w(ASR_TENSOR_MLP_0_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, 4*n_audio_state), i);
+             layer.mlp_0_b = create_tensor(ASR_TENSOR_MLP_0_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 4*n_audio_state), i);
+ 
+-            layer.mlp_1_w = create_tensor(ASR_TENSOR_MLP_2_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
++            layer.mlp_1_w = create_layer_w(ASR_TENSOR_MLP_2_WEIGHT, ggml_new_tensor_2d(ctx, wtype, 4*n_audio_state, n_audio_state), i);
+             layer.mlp_1_b = create_tensor(ASR_TENSOR_MLP_2_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32,   n_audio_state), i);
+ 
+             layer.attn_ln_0_w = create_tensor(ASR_TENSOR_ATTN_LN_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+             layer.attn_ln_0_b = create_tensor(ASR_TENSOR_ATTN_LN_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+ 
+-            layer.attn_q_w = create_tensor(ASR_TENSOR_ATTN_QUERY_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++            layer.attn_q_w = create_layer_w(ASR_TENSOR_ATTN_QUERY_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+             layer.attn_q_b = create_tensor(ASR_TENSOR_ATTN_QUERY_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+ 
+-            layer.attn_k_w = create_tensor(ASR_TENSOR_ATTN_KEY_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++            layer.attn_k_w = create_layer_w(ASR_TENSOR_ATTN_KEY_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+ 
+-            layer.attn_v_w = create_tensor(ASR_TENSOR_ATTN_VALUE_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++            layer.attn_v_w = create_layer_w(ASR_TENSOR_ATTN_VALUE_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+             layer.attn_v_b = create_tensor(ASR_TENSOR_ATTN_VALUE_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+ 
+-            layer.attn_ln_1_w = create_tensor(ASR_TENSOR_ATTN_OUT_WEIGHT, ASR_SYSTEM_ENCODER, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
++            layer.attn_ln_1_w = create_layer_w(ASR_TENSOR_ATTN_OUT_WEIGHT, ggml_new_tensor_2d(ctx, wtype, n_audio_state, n_audio_state), i);
+             layer.attn_ln_1_b = create_tensor(ASR_TENSOR_ATTN_OUT_BIAS, ASR_SYSTEM_ENCODER, ggml_new_tensor_1d(ctx, GGML_TYPE_F32, n_audio_state), i);
+         }
+ 
+@@ -1944,6 +2008,20 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+                 return false;
+             }
+ 
++            if (stream.enabled) {
++                auto it = stream.index.find(tensor);
++                if (it != stream.index.end()) {
++                    // streamed: note where it is in the file and skip the bytes
++                    auto & rec = stream.layers[it->second.first][it->second.second];
++                    rec.off    = (size_t) g_wstream_fin->tellg();
++                    rec.nbytes = ggml_nbytes(tensor);
++                    g_wstream_fin->seekg((std::streamoff) rec.nbytes, std::ios::cur);
++                    total_size += rec.nbytes;
++                    model.n_loaded++;
++                    continue;
++                }
++            }
++
+             if (ggml_backend_buffer_is_host(tensor->buffer)) {
+                 // for the CPU and Metal backend, we can read directly into the tensor
+                 loader->read(loader->context, tensor->data, ggml_nbytes(tensor));
+@@ -1975,6 +2053,56 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
+         ggml_backend_buffer_set_usage(buf, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+     }
+ 
++    // Taccuino streaming: two slots as large as the largest layer; each layer points to slot il%2
++    if (stream.enabled) {
++        auto & st = stream;
++        ggml_backend_buffer_type_t buft = st.buft ? st.buft : ggml_backend_cpu_buffer_type();
++        if (getenv("WHISPER_STREAM_NOREPACK")) {
++            buft = ggml_backend_cpu_buffer_type();
++        }
++        WHISPER_LOG_INFO("%s: streaming: slot type %s\n", __func__, ggml_backend_buft_name(buft));
++        const size_t align = ggml_backend_buft_get_alignment(buft);
++        size_t slot_size = 0;
++        size_t streamed  = 0;
++        for (auto & layer : st.layers) {
++            size_t sz = 0;
++            for (auto & r : layer) {
++                sz += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, r.t), align);
++                streamed += r.nbytes;
++            }
++            slot_size = std::max(slot_size, sz);
++        }
++        for (int s = 0; s < 2; ++s) {
++            st.slot[s] = ggml_backend_buft_alloc_buffer(buft, slot_size);
++            if (!st.slot[s]) {
++                WHISPER_LOG_ERROR("%s: cannot allocate the streaming slot\n", __func__);
++                return false;
++            }
++            ggml_backend_buffer_set_usage(st.slot[s], GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        }
++        for (int il = 0; il < st.n_layer; ++il) {
++            ggml_backend_buffer_t b = st.slot[il % 2];
++            char * base = (char *) ggml_backend_buffer_get_base(b);
++            size_t off = 0;
++            for (auto & r : st.layers[il]) {
++                if (ggml_backend_tensor_alloc(b, r.t, base + off) != GGML_STATUS_SUCCESS) {
++                    WHISPER_LOG_ERROR("%s: cannot assign the tensor to the slot\n", __func__);
++                    return false;
++                }
++                off += GGML_PAD(ggml_backend_buft_get_alloc_size(buft, r.t), align);
++            }
++        }
++        if (!st.file.open(g_wstream_path)) {
++            WHISPER_LOG_ERROR("%s: cannot open '%s' for streaming\n", __func__, g_wstream_path.c_str());
++            return false;
++        }
++        if (st.drop_cache) {
++            st.file.drop(0, 0); // drop from the cache the bytes read while loading (0 = the whole file)
++        }
++        WHISPER_LOG_INFO("%s: streaming: %.1f MB of the encoder on disk, 2 slots of %.1f MB in RAM\n",
++                __func__, streamed / 1e6, slot_size / 1e6);
++    }
++
+     wctx.t_load_us = ggml_time_us() - t_start_us;
+ 
+     return true;
+@@ -2144,6 +2272,7 @@ static struct ggml_cgraph * whisper_build_graph_encoder(
+         // norm
+         {
+             cur = ggml_norm(ctx0, inpL, hparams.eps);
++            ggml_format_name(cur, "wenc_%d_in", il); // used by weight streaming (Taccuino)
+ 
+             // cur = ln_0_w*cur + ln_0_b
+             cur = ggml_add(ctx0,
+@@ -2492,7 +2621,20 @@ static bool whisper_encode_internal(
+             return false;
+         }
+ 
+-        if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
++        auto & stream = wctx.model.stream;
++        if (stream.enabled) {
++            stream.begin();
++            ggml_backend_sched_set_eval_callback(sched, whisper_stream_eval_cb, &stream);
++        }
++
++        const bool ok = ggml_graph_compute_helper(sched, gf, n_threads);
++
++        if (stream.enabled) {
++            stream.wait();
++            ggml_backend_sched_set_eval_callback(sched, nullptr, nullptr);
++        }
++
++        if (!ok) {
+             return false;
+         }
+     }
+@@ -3769,8 +3911,13 @@ struct whisper_context * whisper_init_from_file_with_params_no_state(const char
+         fin->close();
+     };
+ 
++    g_wstream_path = path_model;
++    g_wstream_fin  = &fin;
++
+     auto ctx = whisper_init_with_params_no_state(&loader, params);
+ 
++    g_wstream_fin = nullptr;
++
+     if (ctx) {
+         ctx->path_model = path_model;
+     }
+@@ -4416,6 +4563,11 @@ void whisper_print_timings(struct whisper_context * ctx) {
+ 
+     WHISPER_LOG_INFO("\n");
+     WHISPER_LOG_INFO("%s:     load time = %8.2f ms\n", __func__, ctx->t_load_us / 1000.0f);
++    if (ctx->model.stream.enabled) {
++        const auto & st = ctx->model.stream;
++        WHISPER_LOG_INFO("%s:   stream io = %8.2f ms (compute waited %8.2f ms), %.1f MB read\n", __func__,
++                st.t_io_us / 1000.0f, st.t_wait_us / 1000.0f, st.bytes_read / 1e6);
++    }
+     if (ctx->state != nullptr) {
+ 
+         const int32_t n_sample = std::max(1, ctx->state->n_sample);

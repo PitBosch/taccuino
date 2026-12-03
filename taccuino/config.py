@@ -1,8 +1,10 @@
 """Settings and paths.
 
 ASR profiles:
-  - "parakeet": Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM)
-  - "xe"      : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU (default)
+  - "parakeet"   : Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM, default)
+  - "whisper-cpu": Whisper large-v3-turbo on whisper.cpp, CPU, encoder weights streamed from disk (~500 MB of RAM);
+                   accurate but slow on a laptop CPU (17-60 s per 30 s window measured on an i5-1145G7)
+  - "xe"         : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU
   - "npu"     : Whisper on an Intel Core Ultra NPU: transcription does not use the GPU
   - "cpu"     : Whisper small on the CPU
 Diarization always runs on the CPU (sherpa-onnx, lightweight).
@@ -27,6 +29,7 @@ CONTROL_PATH = DATA_DIR / "control"
 
 ASR_PROFILES = {
     "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~230 MB of RAM
+    "whisper-cpu": ("ggerganov/whisper-large-v3-turbo-q8_0", "CPU"),  # whisper.cpp, weights read from disk: ~500 MB
     "xe": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "GPU"),
     "npu": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "NPU"),
     "cpu": ("OpenVINO/whisper-small-int8-ov", "CPU"),
@@ -36,6 +39,7 @@ ASR_PROFILES = {
 # RAM was not measured for all of them: only parakeet-q4 (~230 MB) and turbo-int8 (~1-2 GB with the model loaded).
 ASR_MODELS = {
     "parakeet-q4": "ggml-org/parakeet-tdt-0.6b-v3-q4_0",  # not Whisper: Parakeet on whisper.cpp (CPU)
+    "turbo-q8-cpu": "ggerganov/whisper-large-v3-turbo-q8_0",  # Whisper on whisper.cpp (CPU), not OpenVINO
     "turbo-int8": "OpenVINO/whisper-large-v3-turbo-int8-ov",
     "turbo-int4": "OpenVINO/whisper-large-v3-turbo-int4-ov",
     "small-int8": "OpenVINO/whisper-small-int8-ov",
@@ -143,6 +147,16 @@ def save_settings(s: Settings) -> None:
 
 def is_parakeet(repo_id: str) -> bool:
     return repo_id.split("/")[-1].startswith("parakeet")
+
+
+def is_whisper_cpp(repo_id: str) -> bool:
+    """Whisper in ggml format, run by our whisper.cpp library (not by OpenVINO)."""
+    return repo_id.startswith("ggerganov/whisper")
+
+
+def is_native(repo_id: str) -> bool:
+    """Models run by the native library built with `taccuino parakeet-build` (Parakeet or Whisper on the CPU)."""
+    return is_parakeet(repo_id) or is_whisper_cpp(repo_id)
 
 
 def model_path(repo_id: str) -> Path:

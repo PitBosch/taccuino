@@ -25,8 +25,8 @@ for usage `README.md` and `docs/`.
 | `pipeline.py` | `process_meeting`: final note; `resummarize` |
 | `summarize.py` | `run_claude`, note prompt, `choose_folder`, `existing_folders` |
 | `split.py` | splitting recordings that hold several meetings (Haiku, manual, live) |
-| `engines.py` | `make_asr` → `ASR` (OpenVINO, retry on lost device) or `ParakeetASR`; `Diarizer` |
-| `native.py`, `native/` | `taccuino parakeet-build`: whisper.cpp at the pinned commit + patch (weight streaming, `taccuino-asr` library) |
+| `engines.py` | `make_asr` → `ASR` (OpenVINO, retry on lost device), `ParakeetASR` or `WhisperCppASR` (whisper.cpp); `Diarizer` |
+| `native.py`, `native/` | `taccuino parakeet-build`: whisper.cpp at the pinned commit + `whisper.cpp-taccuino.patch` (weight streaming for Parakeet and Whisper in `src/tq-weight-stream.h`, `taccuino-asr` library with `tq_version`; bump `LIB_VERSION` with it; Parakeet language restriction and vocabulary bonus in the decoder) |
 | `vocab.py` | vocabulary from the vault + per-project `Vocabulary.md` (`prompt_text`) |
 | `setup_wizard.py` | `taccuino doctor` and `taccuino setup` |
 | `config.py` | `Settings`, profiles and model catalogue (`ASR_PROFILES`, `ASR_MODELS`) |

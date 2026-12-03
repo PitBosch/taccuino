@@ -11,7 +11,7 @@ import numpy as np
 
 from taccuino import speakers
 from taccuino.config import Settings
-from taccuino.live import FRAME, SR, Cleaner, LiveTranscript, parse_names
+from taccuino.live import FRAME, SR, Cleaner, LiveTranscript, parse_names, parse_renames
 from taccuino.pipeline import Line
 from taccuino.speakers import CallSpeakers, Embedder, Voices
 
@@ -216,6 +216,37 @@ class TestNames(unittest.TestCase):
                          [("Alice", "Good morning, I'm Alice."), ("Me", "Hi Alice, I can hear you well."),
                           ("Call B", "Perfect, let's start.")])
         self.assertEqual(self.lt.who("Call B"), "Call B")
+
+    def test_apply_names_given_by_the_user(self):
+        from taccuino.live import apply_names
+        apply_names(self.lt, {"Call B": "Bob"})  # still recording: only live.names.json
+        self.assertEqual(self.lt.who("Call B"), "Bob")
+        # from a certain point onward: only the lines starting at 10 s or later
+        rows = [{"start": 0.0, "end": 2.0, "speaker": "Call A", "text": "one"},
+                {"start": 10.0, "end": 12.0, "speaker": "Call A", "text": "two"}]
+        (self.mdir / "live.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        apply_names(self.lt, timed=[{"from": 10.0, "speaker": "Call A", "name": "Carl"}])
+        self.assertEqual([l.speaker for l in self.lt.clean_lines()], ["Call A", "Carl"])
+        self.assertEqual(self.lt.who("Call A", at=9.9), "Call A")
+        # processed meeting: transcript.json and the note follow
+        note = self.mdir / "note.md"
+        note.write_text("# T\n\n*d · 1:00 · Call A*\n\nNotes.\n\n---\n\n## Transcript\n\n[00:00] **Call A:** one\n")
+        (self.mdir / "meta.json").write_text(json.dumps({"output": str(note)}))
+        (self.mdir / "transcript.json").write_text("[]")
+        apply_names(self.lt, timed=[{"from": 0.0, "speaker": "Call A", "name": "Dave"}])  # last rule wins
+        self.assertEqual([r["speaker"] for r in json.loads((self.mdir / "transcript.json").read_text())],
+                         ["Dave", "Dave"])
+        self.assertIn("*d · 1:00 · Dave*", note.read_text())
+        self.assertIn("**Dave:** one", note.read_text())
+        self.assertIn("\n---\n\n## Transcript", note.read_text())
+
+    def test_parse_renames(self):
+        voices = {"Call A", "Call B"}
+        out = "Done.\nNAME|Call A|Carl|12:30\nNAME|Call B|Bob|1:02:30\nNAME|Call A|Dan\nNAME|Call C|Eve|01:00"
+        self.assertEqual(parse_renames(out, voices),
+                         [{"from": 750.0, "speaker": "Call A", "name": "Carl"},
+                          {"from": 3750.0, "speaker": "Call B", "name": "Bob"}])
+        self.assertEqual(parse_names(out, voices), {"Call A": "Dan"})  # timed rows are not global names
 
     def test_no_names_rule_without_voices(self):
         rows = [{"start": 0.0, "end": 2.0, "speaker": "Call", "text": "hello"}]
