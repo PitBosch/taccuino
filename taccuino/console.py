@@ -8,7 +8,8 @@
   start [title]  start a manual recording · stop  stop it
   live           show/hide the transcribed lines as they arrive
   s              status · h  help · q  quit
-  any other sentence → question to Claude about the meeting (in progress or the last one)
+  any other sentence → question to Claude about the meeting (in progress or the last one); if you say who a voice
+                 is ("Call A is Marco", "from 12:30 on Call A is Marco") the labels are fixed
 """
 from __future__ import annotations
 
@@ -214,7 +215,7 @@ class Console:
                 shown.update(new[:-10])
                 new = new[-10:]
             shown.update(new)
-            out = [_fmt(Line(lines[i].start, lines[i].end, lt.who(lines[i].speaker, names), fixed[i]))
+            out = [_fmt(Line(lines[i].start, lines[i].end, lt.who(lines[i].speaker, names, lines[i].start), fixed[i]))
                    for i in new if fixed[i]]
             raw = " ".join(lines[i].text for i in range(len(lines)) if i not in fixed)
             self._draw(out if self.show_live else [], draft=(raw + " " + draft).strip())
@@ -254,6 +255,16 @@ class Console:
             return
         if self.cancelled():
             return
+        from .live import apply_names, parse_names, parse_renames
+        from .speakers import is_call
+        lt = self._lt(mdir)
+        voices = {l.speaker for l in lt.lines() + lines if is_call(l.speaker)} - {"Call"}  # raw labels too
+        found, timed = parse_names(out, voices), parse_renames(out, voices)
+        out = re.sub(r"(?im)^\W*(?:NAME|NOME)\W*\|.*\n?", "", out).strip()  # the tag is for us, not for the user
+        if found or timed:
+            apply_names(lt, found, timed)
+            out += "\n" + ", ".join([f"{k} → {v}" for k, v in found.items()]
+                                    + [f"{r['speaker']} → {r['name']} (from {fmt_ts(r['from'])})" for r in timed])
         self.answer(out, time.time() - t)
 
     def handle(self, line: str) -> bool:

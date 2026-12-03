@@ -15,7 +15,8 @@ import sys
 from pathlib import Path
 
 from . import platforms
-from .config import (ASR_MODELS, ASR_PROFILES, CONFIG_PATH, DATA_DIR, is_parakeet, load_settings, model_path,
+from .config import (ASR_MODELS, ASR_PROFILES, CONFIG_PATH, DATA_DIR, is_native, is_whisper_cpp, load_settings,
+                     model_path,
                      save_settings)
 
 # Heuristic thresholds for Whisper, NOT measured: the only measured figure is turbo-int8 ≈ 1-2 GB of resident RAM.
@@ -78,7 +79,7 @@ def doctor() -> int:
     model, device = s.asr
     devs = ov_devices()
     # OpenVINO is required only by Whisper; with Parakeet it is just informative
-    line(bool(devs) or (None if is_parakeet(model) else False), "OpenVINO",
+    line(bool(devs) or (None if is_native(model) else False), "OpenVINO",
          ", ".join(devs) or "cannot be imported (pip install -e .)")
     ram = platforms.total_ram_gb()
     line(ram > 0 or None, "RAM", f"{ram:.1f} GB")
@@ -88,11 +89,11 @@ def doctor() -> int:
     line(bool(ver), "Claude Code (notes, titles, folders)", ver or f"not found ({s.claude_bin})")
     have = (model_path(model) / ".taccuino-complete").exists()
     line(have, f"model {model.split('/')[-1]} on {device}", "downloaded" if have else "to download: taccuino download")
-    if is_parakeet(model):
-        from .native import lib_path
-        lp = lib_path()
-        line(lp.exists(), "Parakeet library (whisper.cpp)", str(lp) if lp.exists() else
-             f"to build: taccuino parakeet-build (needs {platforms.build_hint})")
+    if is_native(model):
+        from .native import lib_path, lib_status
+        problem = lib_status()
+        line(not problem, "native library (whisper.cpp)", str(lib_path()) if not problem else
+             f"{problem} (needs {platforms.build_hint})")
     if device != "CPU" and devs:
         line(any(d.startswith(device) for d in devs), f"device {device} present")
     out = Path(s.output_dir).expanduser()
@@ -107,6 +108,13 @@ def doctor() -> int:
     print()
     print(platforms.list_audio_devices().strip()[:1500])
     return bad
+
+
+WHISPER_CPU_NOTE = """
+Note on the whisper-cpu profile: every call encodes a 30 s window on the CPU (17-60 s on a 4-core laptop,
+measured). If the live transcript falls behind during a call, transcribe only at the end:
+  taccuino config live_transcribe false
+  taccuino config final_transcribe true"""
 
 
 def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str = "", download: bool = False,
@@ -167,13 +175,15 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     s = load_settings()
     if download:
         from .engines import ensure_diarization_models, ensure_whisper
-        if is_parakeet(s.asr[0]):
-            from .native import build, lib_path
-            if not lib_path().exists():
+        if is_native(s.asr[0]):
+            from .native import build, lib_status
+            if lib_status():  # missing or older than this version of Taccuino
                 build()
         print(ensure_whisper(s.asr[0]))
         if with_diarization:
             print(*ensure_diarization_models(), sep="\n")
     if service:
         platforms.install_service()
+    if is_whisper_cpp(s.asr[0]):
+        print(WHISPER_CPU_NOTE)
     print(f"\nData in {DATA_DIR}. Final check: taccuino doctor")

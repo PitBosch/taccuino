@@ -1,10 +1,13 @@
-"""Parakeet on whisper.cpp: building the native library (`taccuino parakeet-build`) and loading it with ctypes.
+"""Parakeet and Whisper on whisper.cpp: building the native library (`taccuino parakeet-build`) and loading it with
+ctypes.
 
 The library is built from the official whisper.cpp sources, at the commit pinned in `native/whisper.cpp.commit`,
-with the patch `native/whisper.cpp-parakeet-stream.patch`, which adds:
-  - encoder weight streaming: the large matrices of each layer are read from the file while the previous layer
-    is being computed (2 slots of ~14 MB in RAM instead of ~330 MB);
-  - `taccuino-asr`, a library with three C functions (tq_open, tq_transcribe, tq_close) called from Python.
+with the patch `native/whisper.cpp-taccuino.patch`, which adds:
+  - encoder weight streaming for Parakeet and Whisper: the large matrices of each layer are read from the file while
+    the previous layer is being computed (2 slots of one layer in RAM instead of the whole encoder);
+  - `taccuino-asr`, a library of plain C functions called from Python: tq_* (Parakeet), tw_* (Whisper),
+    tq_version;
+  - language restriction and hotword boosting in the Parakeet decoder (the model cannot be told the language).
 Requires git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows). CPU with AVX2/AVX512.
 """
 from __future__ import annotations
@@ -41,7 +44,7 @@ def build(jobs: int = 0) -> Path:
         if not shutil.which(exe):
             sys.exit(f"{exe} is missing. Install: {platforms.build_hint}")
     commit = (NATIVE_SRC / "whisper.cpp.commit").read_text().strip()
-    patch = NATIVE_SRC / "whisper.cpp-parakeet-stream.patch"
+    patch = NATIVE_SRC / "whisper.cpp-taccuino.patch"
     src = BUILD_ROOT / "whisper.cpp"
     BUILD_ROOT.mkdir(parents=True, exist_ok=True)
     if not (src / ".git").exists():
@@ -63,14 +66,32 @@ def build(jobs: int = 0) -> Path:
         sys.exit(f"Build finished but {platforms.native_lib_name} was not found in {bdir}")
     out = BUILD_ROOT / platforms.native_lib_name
     shutil.copy2(found[-1], out)
-    print(f"[taccuino] Parakeet library ready: {out}", flush=True)
+    print(f"[taccuino] native library (Parakeet + Whisper on CPU) ready: {out}", flush=True)
     return out
+
+
+LIB_VERSION = 3  # must match tq_version() in the patch: 2 = Parakeet + Whisper, 3 = + Parakeet languages and hotwords
+
+
+def lib_status(path: Path | None = None) -> str:
+    """"" if the library is there and up to date, otherwise what to do."""
+    p = path or lib_path()
+    if not p.exists():
+        return f"not found ({p}): run `taccuino parakeet-build`"
+    try:
+        lib = ctypes.CDLL(str(p))
+        version = lib.tq_version() if hasattr(lib, "tq_version") else 1
+    except OSError as e:
+        return f"cannot be loaded ({e}): run `taccuino parakeet-build`"
+    if version < LIB_VERSION:
+        return f"outdated (version {version}, needed {LIB_VERSION}): run `taccuino parakeet-build`"
+    return ""
 
 
 def load(path: Path | None = None) -> ctypes.CDLL:
     p = path or lib_path()
-    if not p.exists():
-        raise RuntimeError(f"Parakeet library not found ({p}): run `taccuino parakeet-build`")
+    if (problem := lib_status(p)):
+        raise RuntimeError(f"Native library {problem}")
     lib = ctypes.CDLL(str(p))
     lib.tq_open.restype = ctypes.c_void_p
     lib.tq_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
@@ -78,4 +99,17 @@ def load(path: Path | None = None) -> ctypes.CDLL:
     lib.tq_transcribe.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int]
     lib.tq_close.restype = None
     lib.tq_close.argtypes = [ctypes.c_void_p]
+    # language restriction and hotwords: absent in libraries built before they existed (taccuino parakeet-build)
+    if hasattr(lib, "tq_set_languages"):
+        lib.tq_set_languages.restype = ctypes.c_int
+        lib.tq_set_languages.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.tq_set_hotwords.restype = ctypes.c_int
+        lib.tq_set_hotwords.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
+    lib.tw_open.restype = ctypes.c_void_p
+    lib.tw_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+    lib.tw_transcribe.restype = ctypes.c_char_p
+    lib.tw_transcribe.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int,
+                                  ctypes.c_char_p, ctypes.c_char_p]
+    lib.tw_close.restype = None
+    lib.tw_close.argtypes = [ctypes.c_void_p]
     return lib
