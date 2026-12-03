@@ -15,6 +15,9 @@ the last check has passed. If a step fails twice, stop and explain to the user w
 - Do not change settings the user already has in `config.json`: `taccuino setup` does not, do not do it by hand.
 - Do not `git push` or modify the repo: you are installing, not developing.
 - Do not run browser tests. Do not record audio without telling the user (the final test needs it: ask).
+- **Tell the user** (once, before step 4) that Taccuino records the other participants too, that they must inform them
+  and follow local law and their employer's rules, and that the transcript text goes to Anthropic: see
+  [Recording and consent](README.md#recording-and-consent).
 
 ## 1. Understand the machine
 
@@ -26,8 +29,9 @@ python --version        # needs ≥ 3.10 (3.12 recommended)
   `winget install Git.Git Kitware.CMake`, Visual Studio Build Tools with the "Desktop development with C++" workload,
   `setx PYTHONUTF8 1` (then a new shell is needed: in the following calls use `$env:PYTHONUTF8=1`).
 - **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`, `cmake`, `g++`.
-- In any case an **authenticated Claude Code** is needed: `claude -p "hello"` must answer. If it does not, ask
-  the user to log in (`! claude` in the prompt) and try again.
+- In any case an **authenticated Claude Code** is needed (a Claude account; without it there are no notes, only the
+  local transcript): `claude -p "hello"` must answer. If it does not, ask the user to log
+  in (`! claude` in the prompt) and try again.
 
 Check: `ffmpeg -version`, `ffprobe -version`, `git --version` and `cmake --version` work. Otherwise install them and
 reopen the shell.
