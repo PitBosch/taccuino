@@ -1,0 +1,192 @@
+{
+ "name": "F-acft-roll",
+ "author": "F",
+ "notes": "ACFT turbo (MahmoudAshraf/acft-whisper-large-v3-turbo) int8, dynamic-length encoder (real length + 128 frames), encoder split in 8 parts rolled in one live process (compiled per segment, 2 slots), decoder resident; CPU, pages dropped, loop guard",
+ "mode": "live",
+ "cmd": [
+  "infer.py",
+  "--model",
+  "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+  "--enc-mode",
+  "roll",
+  "--parts-dir",
+  "~/.cache/taccuino-bench/arena/models/F-acft-int8-dyn8",
+  "--ctx",
+  "dyn",
+  "--pad",
+  "128",
+  "--max-seg",
+  "15",
+  "--slots",
+  "2",
+  "--drop",
+  "0.02",
+  "--arenas",
+  "1",
+  "--warmup",
+  "--cache",
+  "none",
+  "--stats"
+ ],
+ "model_paths": [
+  "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+  "~/.cache/taccuino-bench/arena/models/F-acft-int8-dyn8"
+ ],
+ "cache_paths": [],
+ "variants": {
+  "full": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "dyn",
+    "--pad",
+    "128",
+    "--max-seg",
+    "15",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8"
+   ],
+   "notes": "same ACFT int8 dynamic-length encoder, but the whole encoder resident (no rolling)"
+  },
+  "acft-30": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "30",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8"
+   ],
+   "notes": "step-0 control: ACFT int8 with the stock 30 s window"
+  },
+  "acft-dyn-noseg": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "dyn",
+    "--pad",
+    "128",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8"
+   ],
+   "notes": "step-0: ACFT int8, real length + 128, no 15 s cap"
+  },
+  "turbo-dyn": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "dyn",
+    "--pad",
+    "128",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats"
+   ],
+   "model_paths": [
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov"
+   ],
+   "notes": "step-0 control: stock turbo int8 cut to the real length (not ACFT-trained)"
+  },
+  "hyb-acftenc-30": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--enc-model",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "30",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats"
+   ],
+   "model_paths": [
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8"
+   ],
+   "notes": "diagnostic: ACFT encoder + stock turbo decoder, 30 s"
+  },
+  "hyb-acftenc-dyn": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--enc-model",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8",
+    "--enc-mode",
+    "full",
+    "--ctx",
+    "dyn",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--stats",
+    "--pad",
+    "128"
+   ],
+   "model_paths": [
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "~/.cache/taccuino-bench/arena/models/F-acft-int8"
+   ],
+   "notes": "diagnostic: ACFT encoder (dynamic length) + stock turbo decoder"
+  }
+ }
+}
