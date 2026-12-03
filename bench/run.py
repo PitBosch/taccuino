@@ -112,9 +112,40 @@ def take_lock(wait: bool, timeout_s: float = 3 * 3600):
     return f
 
 
+def power_state() -> dict:
+    """AC adapter, ACPI platform profile and CPU clock: timing is only valid on AC, not in low-power mode."""
+    ac = None
+    for f in glob.glob("/sys/class/power_supply/*/online"):
+        try:
+            if "AC" in f or "ADP" in f or open(os.path.join(os.path.dirname(f), "type")).read().strip() == "Mains":
+                ac = (ac or False) or open(f).read().strip() == "1"
+        except OSError:
+            pass
+    try:
+        profile = open("/sys/firmware/acpi/platform_profile").read().strip()
+    except OSError:
+        profile = None
+    mhz = [float(l.split(":")[1]) for l in open("/proc/cpuinfo") if l.startswith("cpu MHz")]
+    return {"ac_online": ac, "platform_profile": profile,
+            "cpu_mhz_mean": round(sum(mhz) / len(mhz)) if mhz else None}
+
+
+def power_ok(p: dict) -> bool:
+    return p["ac_online"] is not False and p["platform_profile"] not in ("low-power", "quiet")
+
+
 def wait_idle(wait: bool) -> list[str]:
     notes = []
     while True:
+        pw = power_state()
+        if not power_ok(pw):
+            if not wait:
+                sys.exit(f"REFUSED: on battery or low-power profile: {pw}")
+            msg = f"{dt.datetime.now():%H:%M} power not OK, waiting: {pw}"
+            print(msg, flush=True)
+            notes.append(msg)
+            time.sleep(60)
+            continue
         idle, txt = daemon_state()
         if idle:
             return notes
@@ -673,6 +704,7 @@ def main():
               "notes": cfg.get("notes", ""), "official": a.official, "mode": a.mode or cfg.get("mode"),
               "referee_notes": a.referee_note, "stamp": stamp, "set": a.set,
               "n_files": len(files), "audio_s": round(audio_s, 1), "cmd": [python, *cmd],
+              "power_before": power_state(),
               "loadavg_before": os.getloadavg(), "cpu_busy_before_pct": psutil.cpu_percent(interval=2),
               "wait_notes": notes}
     if result["cpu_busy_before_pct"] > 15:
@@ -707,6 +739,9 @@ def main():
     result["warm_run"] = warm
     idle_after, txt = daemon_state()
     result["daemon_idle_after"] = idle_after
+    result["power_after"] = power_state()
+    if not power_ok(result["power_after"]):
+        result["notes"] += " [WARNING: power left AC/normal profile during the run: timing invalid]"
     if not idle_after:
         result["notes"] += " [WARNING: daemon became busy during the run, measurement suspect]"
 
