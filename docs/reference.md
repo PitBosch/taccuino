@@ -134,7 +134,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 | key | default | notes |
 |---|---|---|
-| `profile` | `parakeet` | `parakeet` (CPU, very little RAM), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU), `xe` (Intel GPU), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
+| `profile` | `xe` | `xe` (Whisper on the Intel GPU; what setup picks with a GPU), `parakeet` (CPU, very little RAM; picked without a GPU), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
 | `language` | `it` | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
@@ -179,7 +179,7 @@ After changing the patch run `taccuino parakeet-build` (an old library works, wi
 
 ```
 taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
-taccuino config profile parakeet      # the default
+taccuino config profile parakeet      # the default only without an Intel GPU
 taccuino download                     # ggml q4_0 model, ~340 MB on disk
 ```
 

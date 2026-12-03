@@ -6,8 +6,9 @@
 
 An **always-on** meeting recorder, inspired by Granola, with **no bots** joining the call.
 It runs on **Windows** and **Linux** and transcribes locally with one of two engines:
-- **Parakeet** on the CPU (whisper.cpp), the default: about 230 MB of RAM and half a second per sentence;
-- **Whisper** on an Intel GPU or NPU (OpenVINO).
+- **Whisper** large-v3-turbo on an Intel GPU (OpenVINO), the default when the PC has one;
+- **Parakeet** on the CPU (whisper.cpp), for machines without an Intel GPU: about 230 MB of RAM, but on real calls
+  its transcript is clearly worse than Whisper's.
 
 Haiku, through Claude Code (`claude -p --model haiku`), reviews the text with your vocabulary and writes the notes.
 
@@ -44,12 +45,12 @@ Haiku writes the notes in the language spoken in the meeting; the program itself
 ```bash
 pip install -e .          # in a venv, from the repo folder
 taccuino doctor           # checks requirements: compiler, RAM, ffmpeg, Claude Code, model, audio
-taccuino setup --download --service   # configures Parakeet, builds its library, downloads the model, installs the service
+taccuino setup --download --service   # picks the profile (Whisper on the GPU if there is one), downloads the model, installs the service
 taccuino                  # console on the meeting in progress (or the last one)
 ```
 
-`setup` builds the Parakeet library from whisper.cpp with our patch: it needs git, cmake and a C++ compiler.
-To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`; Whisper on the CPU with the
+Without an Intel GPU `setup` picks Parakeet and builds its library from whisper.cpp with our patch (git, cmake
+and a C++ compiler needed). To force it: `taccuino setup --profile parakeet --download`. Whisper on the CPU with the
 encoder read from the SSD (accurate but slow): `taccuino setup --profile whisper-cpu --download`.
 The measured comparison of the two engines is in [docs/reference.md](docs/reference.md#parakeet-profile-parakeet).
 

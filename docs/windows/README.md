@@ -2,8 +2,8 @@
 
 Tested with Whisper on Windows 11 with an Intel Core Ultra 7 155H (Arc iGPU + NPU), 15.5 GB of RAM: service at login,
 microphone + system audio capture, live transcription on the GPU, notes and titles with Haiku, folder choice.
-**Parakeet (now the default) has not been tried on Windows yet**: the code builds the library with Visual Studio
-(see below), but that build has never been run on Windows.
+`setup` picks Whisper on the GPU (`xe`) here. Parakeet (`--profile parakeet`) was tried: lower RAM but a clearly worse
+transcript on real calls.
 
 ## How it works here
 
@@ -24,19 +24,19 @@ Code: `taccuino/platforms/windows/`.
 ```powershell
 winget install Python.Python.3.12        # or from python.org, with "tcl/tk" (needed by the captions)
 winget install Gyan.FFmpeg               # ffmpeg in the PATH; reopen the terminal afterwards
-winget install Git.Git Kitware.CMake     # to build the Parakeet library
-winget install Microsoft.VisualStudio.2022.BuildTools   # then add the "Desktop development with C++" workload
+winget install Git.Git                   # (Parakeet only, not needed with a GPU: Kitware.CMake + VS Build Tools C++)
 setx PYTHONUTF8 1                        # once: files and notes in UTF-8 (accents!)
 # reopen the terminal, then:
 git clone https://github.com/PitBosch/taccuino; cd taccuino
 py -3.12 -m venv .venv
 .venv\Scripts\pip install -e .
-.venv\Scripts\taccuino doctor            # all ✓ except model, library and daemon (fixed by the next step)
+.venv\Scripts\taccuino doctor            # all ✓ except model and daemon (fixed by the next step)
 .venv\Scripts\taccuino setup --download --service
 .venv\Scripts\taccuino status
 ```
 
-If the Parakeet build fails, Whisper on the GPU works as before: `.venv\Scripts\taccuino setup --profile xe --download`.
+With an Intel GPU `setup` picks Whisper on the GPU (`xe`); `--profile parakeet` needs CMake and the Visual Studio
+Build Tools with "Desktop development with C++".
 
 Requirements: an authenticated Claude Code (`claude -p "hello"` must answer); for Whisper, up-to-date Intel graphics
 drivers (GPU) and the Intel NPU driver if you want the NPU.
