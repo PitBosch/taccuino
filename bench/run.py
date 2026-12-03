@@ -394,24 +394,54 @@ COLS = ["rank", "candidate", "author", "mode", "gate", "peak total (RSS+GPU) MB"
         "load warm/cold/first-start s", "first-start peak (tot/RSS) MB", "notes"]
 
 
-EXH_COLS = ["candidate", "author", "mode", "exhibition gate", "WER vs silver", "CER vs silver", "WER vs turbo",
-            "CER vs turbo", "not-Italian segs", "peak total (RSS+GPU) MB", "RTF", "segment latency median/p95 s",
-            "load warm/cold s", "notes"]
+EXH_PREFIXES = ("E-", "F-")       # exhibition: non-Whisper and/or fine-tuned models
+EXH_LOOPFREE_REF = "B-int8-s8-cpu"  # loop-free threshold: this candidate's WER vs silver + margin
 
 
-def exhibition_rows(results: list[dict], base_silver_wer):
+def is_exhibition(label: str) -> bool:
+    return label.startswith(EXH_PREFIXES)
+
+
+def silver_by_engine(r: dict) -> dict:
+    """WER vs silver per engine of the session's original live transcript (bench/refs/session_engine.json)."""
+    try:
+        eng = json.load(open(os.path.join(BENCH, "refs", "session_engine.json")))
+        meta = {x["id"]: x["session"] for x in csv.DictReader(
+            open(os.path.join(BENCH, "audio", f"{r['set']}.tsv")), delimiter="\t")}
+        p = os.path.join(ARENA, "results", r["label"], r["stamp"], "silver", "per_segment.tsv")
+        acc = {}
+        for x in csv.DictReader(open(p, encoding="utf-8"), delimiter="\t"):
+            if not x["ref_norm"]:
+                continue
+            e = eng.get(meta.get(x["id"], ""), {}).get("engine", "unknown")
+            a = acc.setdefault(e, [0, 0])
+            a[0] += int(x["errors"])
+            a[1] += len(x["ref_norm"].split())
+        return {e: a[0] / a[1] for e, a in acc.items() if a[1]}
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
+EXH_COLS = ["candidate", "author", "mode", "<= xe+1 pt", "<= loop-free+1 pt", "blind test", "WER vs silver",
+            "WER vs silver, turbo-live sessions", "WER vs silver, Parakeet-live sessions",
+            "WER vs silver, other sessions", "CER vs silver", "WER vs turbo", "CER vs turbo", "not-Italian segs",
+            "peak total (RSS+GPU) MB", "RTF", "segment latency median/p95 s", "load warm/cold s", "notes"]
+
+
+def exhibition_rows(results: list[dict], thr_xe, thr_lf):
     rows = []
+    pct = lambda v: f"{v*100:.2f}%" if v is not None else "-"  # noqa: E731
     for r in results:
         sv, sc, w = r.get("score_vs_silver") or {}, r["score"], r.get("warm_run", {})
-        lim = base_silver_wer + EXH_SILVER_MARGIN if base_silver_wer is not None else None
-        ok = (w.get("returncode") == 0 and sc["missing_hyps"] == 0 and lim is not None and sv.get("wer", 9) <= lim
-              and r["rtf"] is not None and r["rtf"] < GATE_RTF)
-        gate = ("PASS (blind read pending)" if not r.get("blind_read") else f"PASS, blind read: {r['blind_read']}") \
-            if ok else "fail"
+        runs_ok = w.get("returncode") == 0 and sc["missing_hyps"] == 0 and r["rtf"] is not None \
+            and r["rtf"] < GATE_RTF
+        mark = lambda t: ("yes" if runs_ok and sv and sv["wer"] <= t else "no") if t is not None else "?"  # noqa
+        by = silver_by_engine(r)
         rows.append((r["memory"]["peak_total_mb"] or 0, [
-            r["label"], r.get("author", ""), r.get("mode") or "?", gate,
-            f"{sv['wer']*100:.2f}%" if sv else "-", f"{sv['cer']*100:.2f}%" if sv else "-",
-            f"{sc['wer']*100:.2f}%", f"{sc['cer']*100:.2f}%", sc.get("not_italian_segments", "-"),
+            r["label"], r.get("author", ""), r.get("mode") or "?", mark(thr_xe), mark(thr_lf),
+            r.get("blind_read") or "pending", pct(sv.get("wer")), pct(by.get("turbo")), pct(by.get("parakeet")),
+            pct(by.get("unknown")), pct(sv.get("cer")), pct(sc["wer"]), pct(sc["cer"]),
+            sc.get("not_italian_segments", "-"),
             r["memory"]["peak_total_mb"], f"{r['rtf']:.3f}" if r["rtf"] is not None else "-",
             f"{w.get('latency_median_s', '-')} / {w.get('latency_p95_s', '-')}",
             f"{r['load_warm_s']} / {r['load_cold_s']}",
@@ -424,11 +454,16 @@ def leaderboard():
     rows, exh, base_silver = [], [], None
     allres = [json.load(open(f)) for f in glob.glob(os.path.join(ARENA, "results", "*", "latest.json"))]
     allres = [r for r in allres if r.get("official")]
+    lf_silver = None
     for r in allres:
         if r["label"] == "baseline-xe-turbo-int8" and r.get("score_vs_silver"):
             base_silver = r["score_vs_silver"]["wer"]
+        if r["label"] == EXH_LOOPFREE_REF and r.get("score_vs_silver"):
+            lf_silver = r["score_vs_silver"]["wer"]
+    thr_xe = base_silver + EXH_SILVER_MARGIN if base_silver is not None else None
+    thr_lf = lf_silver + EXH_SILVER_MARGIN if lf_silver is not None else None
     for r in allres:
-        if r["label"].startswith("E-"):
+        if is_exhibition(r["label"]):
             exh.append(r)
             continue
         m = r["memory"]
@@ -495,25 +530,33 @@ def leaderboard():
         f.write("| " + " | ".join(COLS) + " |\n|" + "---|" * len(COLS) + "\n")
         for x in rows:
             f.write("| " + " | ".join(str(c) for c in x[3]) + " |\n")
-        lim = f"{(base_silver + EXH_SILVER_MARGIN) * 100:.2f}%" if base_silver is not None else "?"
+        pt = lambda v: f"{v*100:.2f}%" if v is not None else "?"  # noqa: E731
         f.write(f"""
-## Exhibition (non-Whisper and/or fine-tuned models, E-*)
+## Exhibition (non-Whisper and/or fine-tuned models: E-*, F-*)
 
 WER vs turbo is unfair to them (the same turbo model on CPU already scores 6.7%), so the primary quality number is
-**WER vs silver** (transcript.json, Haiku-corrected live transcript). **Exhibition gate**: WER vs silver <= baseline
-xe's WER vs silver + {EXH_SILVER_MARGIN*100:.1f} point (= {lim}), RTF < {GATE_RTF:g}, and a blind read by the user
-of 10 test segments (baseline vs candidate, shuffled; private file in $ARENA/blind/). Main candidates and baselines
-are listed below too, for comparison. "not-Italian segs" = hypotheses flagged by bench/langid.py (function-word
-heuristic, >= 5 words); the test set has some genuinely English speech, so compare with the baseline's count:
-more = translated or wrong-language output.
+**WER vs silver** (transcript.json, the Haiku-corrected live transcript). **Pass/fail is NOT decided by these numbers:
+the user's blind A/B test decides** (local page in $ARENA/blind/<comparison>/index.html, scored by bench/blind.py).
+Two reference thresholds are shown side by side (each also requires RTF < {GATE_RTF:g} and no missing output):
+- **xe + 1 pt** = baseline xe's WER vs silver + {EXH_SILVER_MARGIN*100:.0f} point = {pt(thr_xe)} (xe's figure includes
+  its 216-word repetition loop on one segment, so this threshold is lenient);
+- **loop-free + 1 pt** = {EXH_LOOPFREE_REF}'s WER vs silver (same turbo int8 weights, loop guard, no loop) +
+  {EXH_SILVER_MARGIN*100:.0f} point = {pt(thr_lf)}.
+
+Silver is not neutral: each session's live transcript was produced by turbo or by Parakeet, then corrected by Haiku.
+The split columns use bench/refs/session_engine.json, made by bench/session_engine.py: per test session, the raw
+live ASR text (live.jsonl, before Haiku) of each test clip is compared with our turbo xe output and with the official
+Parakeet candidate output on the same clip; the engine is the one closer in median pairwise WER ("other" = not
+determined). "not-Italian segs" = hypotheses flagged by bench/langid.py (function-word heuristic, >= 5 words); the
+test set has some genuinely English speech, so compare with the baseline's count: more = translated or wrong-language.
 
 """)
         f.write("| " + " | ".join(EXH_COLS) + " |\n|" + "---|" * len(EXH_COLS) + "\n")
-        for x in exhibition_rows(exh, base_silver):
+        for x in exhibition_rows(exh, thr_xe, thr_lf):
             f.write("| " + " | ".join(str(c) for c in x) + " |\n")
         f.write("| **main candidates and baselines, for comparison** |" + " |" * (len(EXH_COLS) - 1) + "\n")
-        for x in exhibition_rows([r for r in allres if not r["label"].startswith("E-")], base_silver):
-            x[3] = "-"
+        for x in exhibition_rows([r for r in allres if not is_exhibition(r["label"])], thr_xe, thr_lf):
+            x[5] = "-"
             f.write("| " + " | ".join(str(c) for c in x) + " |\n")
 
 
