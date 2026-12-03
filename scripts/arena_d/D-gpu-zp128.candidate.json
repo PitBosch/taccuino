@@ -1,0 +1,28 @@
+{
+ "name": "D-gpu-zp128",
+ "author": "D",
+ "notes": "turbo int8, encoder layers streamed from disk (requantized zp128, int8 GPU kernel), decoder resident, GPU",
+ "cmd": [
+  "../D-common/infer.py",
+  "--model",
+  "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+  "--encoder-dir",
+  "../D-common/models/encoder_zp128",
+  "--mel",
+  "../D-common/models/mel_filters.npy",
+  "--cache",
+  "ov_cache",
+  "--device",
+  "GPU",
+  "--post-scale"
+ ],
+ "model_paths": [
+  "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+  "../D-common/models/encoder_zp128",
+  "../D-common/models/mel_filters.npy",
+  "ov_cache"
+ ],
+ "cache_paths": [
+  "ov_cache"
+ ]
+}
