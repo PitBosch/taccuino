@@ -5,6 +5,11 @@ a third thread aligns them to the clock, interleaves them and pipes them to ffmp
 16 kHz stereo FLAC as on Linux: L channel = microphone, R channel = system audio.
 Clock alignment is needed because WASAPI loopback sends nothing while nothing is playing:
 the missing channel is filled with silence.
+
+The writer runs LATENCY behind the wall clock (jitter buffer). A channel that delivered recently is
+waited for instead of being padded: padding a late block with zeros punched ~50 ms holes into speech.
+Only a channel that has been silent for longer than LATENCY (idle loopback) is filled with zeros.
+Capture runs at 48 kHz and ffmpeg resamples to 16 kHz with a proper low-pass filter.
 """
 from __future__ import annotations
 
@@ -19,10 +24,13 @@ import numpy as np
 
 from .system import NO_WINDOW
 
-SR = 16000
-CAPTURE_SR = 48000            # typical Windows mix format; reduced to 16 kHz by averaging 3 samples
-BLOCK = CAPTURE_SR // 10      # 100 ms
-MAX_LAG = SR // 2             # beyond 0.5 s of backlog on a channel the oldest audio is dropped (clock drift)
+SR = 16000                    # sample rate of the FLAC
+CAPTURE_SR = 48000            # typical Windows mix format; ffmpeg resamples to SR
+BLOCK = CAPTURE_SR // 20      # 50 ms
+LATENCY = 0.4                 # the writer stays this far behind real time to absorb capture jitter
+MAX_WAIT = 2.0                # a "live" channel that stalls longer than this is padded anyway
+MAX_LAG = int(1.5 * CAPTURE_SR)  # beyond 1.5 s of backlog on a channel the oldest audio is dropped (clock drift)
+DEVICE_CHECK = 5.0            # seconds between checks of the default devices
 
 
 def _open_devices(mic: str, system: str):
@@ -41,6 +49,11 @@ class Recorder:
         self.proc: subprocess.Popen | None = None
         self._stop = threading.Event()
         self._bufs = [collections.deque(), collections.deque()]
+        self._have = [0, 0]                     # samples buffered per channel
+        self._last = [float("-inf")] * 2        # monotonic time of the last block per channel
+        self._switch = [threading.Event(), threading.Event()]
+        self._devs: list = []
+        self._t0, self._written = 0.0, 0
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
         self.error = ""
@@ -50,40 +63,50 @@ class Recorder:
         # this process (python) opens the microphone, not ffmpeg
         return os.getpid()
 
-    def _capture(self, dev, idx: int, channels: int):
-        # Every ~5 s re-check the default device (headphones plugged in, Teams switching output): reopen if it changed.
+    def _watch_devices(self):
+        # Enumerating devices can take a while: done here, never inside the capture loop,
+        # so the capture threads never stop reading (a late read loses audio in WASAPI).
+        while not self._stop.wait(DEVICE_CHECK):
+            try:
+                new = _open_devices(self.mic, self.system)
+            except Exception:  # noqa: BLE001
+                continue
+            with self._lock:
+                for i in (0, 1):
+                    if str(new[i].name) != str(self._devs[i].name):
+                        self._devs[i] = new[i]
+                        self._switch[i].set()
+
+    def _capture(self, idx: int, channels: int):
+        # Reopens the device when the default changes (headphones plugged in, Teams switching output).
         try:
             while not self._stop.is_set():
+                self._switch[idx].clear()
+                with self._lock:
+                    dev = self._devs[idx]
                 with dev.recorder(samplerate=CAPTURE_SR, channels=channels, blocksize=BLOCK) as rec:
-                    n = 0
-                    while not self._stop.is_set():
+                    while not self._stop.is_set() and not self._switch[idx].is_set():
                         x = rec.record(numframes=BLOCK)
-                        n += 1
-                        if n % 50 == 0:
-                            try:
-                                new = _open_devices(self.mic, self.system)[idx]
-                            except Exception:  # noqa: BLE001
-                                new = dev
-                            if str(new.name) != str(dev.name):
-                                dev = new
-                                break
                         if x is None or len(x) == 0:
                             continue
-                        x = np.asarray(x, dtype=np.float32)
-                        x = x.mean(axis=1) if x.ndim == 2 else x
-                        x = x[: len(x) // 3 * 3].reshape(-1, 3).mean(axis=1)  # 48 kHz → 16 kHz
-                        with self._lock:
-                            self._bufs[idx].append(x)
+                        self._push(idx, x)
         except Exception as e:  # noqa: BLE001
             self.error = f"{'microphone' if idx == 0 else 'system'} capture: {e}"
             self._stop.set()
 
+    def _push(self, idx: int, x) -> None:
+        x = np.asarray(x, dtype=np.float32)
+        x = x.mean(axis=1) if x.ndim == 2 else x
+        with self._lock:
+            self._bufs[idx].append(x)
+            self._have[idx] += len(x)
+            self._last[idx] = time.monotonic()
+
     def _take(self, idx: int, n: int) -> np.ndarray:
         with self._lock:
             buf = self._bufs[idx]
-            have = sum(len(b) for b in buf)
-            while have - n > MAX_LAG and buf:  # too far behind: drop the oldest
-                have -= len(buf.popleft())
+            while self._have[idx] - n > MAX_LAG and buf:  # too far behind: drop the oldest
+                self._have[idx] -= len(buf.popleft())
             out, got = [], 0
             while buf and got < n:
                 b = buf.popleft()
@@ -92,36 +115,53 @@ class Recorder:
                     b = b[: n - got]
                 out.append(b)
                 got += len(b)
+            self._have[idx] -= got
         x = np.concatenate(out) if out else np.zeros(0, np.float32)
         return np.pad(x, (0, n - len(x))) if len(x) < n else x
 
+    def _due(self, now: float) -> int:
+        """How many samples to write now: what the clock asks for, minus what a live channel has not
+        delivered yet (it is late, not silent: wait for it rather than writing zeros)."""
+        due = int((now - self._t0 - LATENCY) * CAPTURE_SR) - self._written
+        if due <= 0:
+            return 0
+        n = due
+        with self._lock:
+            for i in (0, 1):
+                if now - self._last[i] < LATENCY:
+                    n = min(n, self._have[i])
+        if due - n > MAX_WAIT * CAPTURE_SR:  # stalled too long: give up waiting
+            n = due
+        return n
+
     def _writer(self):
-        t0, written = time.monotonic(), 0
+        self._t0 = time.monotonic()
         try:
             while not self._stop.is_set():
-                time.sleep(0.1)
-                n = int((time.monotonic() - t0) * SR) - written
+                time.sleep(0.05)
+                n = self._due(time.monotonic())
                 if n <= 0:
                     continue
                 st = np.stack([self._take(0, n), self._take(1, n)], axis=1)
                 pcm = (np.clip(st, -1, 1) * 32767).astype("<i2").tobytes()
                 self.proc.stdin.write(pcm)
                 self.proc.stdin.flush()
-                written += n
+                self._written += n
         except (BrokenPipeError, OSError, ValueError) as e:
             self.error = self.error or f"ffmpeg: {e}"
             self._stop.set()
 
     def start(self) -> None:
-        mic, loop = _open_devices(self.mic, self.system)
+        self._devs = list(_open_devices(self.mic, self.system))
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-               "-f", "s16le", "-ar", str(SR), "-ac", "2", "-i", "pipe:0",
-               "-c:a", "flac", "-flush_packets", "1", str(self.out)]
+               "-f", "s16le", "-ar", str(CAPTURE_SR), "-ac", "2", "-i", "pipe:0",
+               "-ar", str(SR), "-c:a", "flac", "-flush_packets", "1", str(self.out)]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.PIPE, **NO_WINDOW)
-        self._threads = [threading.Thread(target=self._capture, args=(mic, 0, 1), daemon=True),
-                         threading.Thread(target=self._capture, args=(loop, 1, 2), daemon=True),
-                         threading.Thread(target=self._writer, daemon=True)]
+        self._threads = [threading.Thread(target=self._capture, args=(0, 1), daemon=True),
+                         threading.Thread(target=self._capture, args=(1, 2), daemon=True),
+                         threading.Thread(target=self._writer, daemon=True),
+                         threading.Thread(target=self._watch_devices, daemon=True)]
         for t in self._threads:
             t.start()
 
