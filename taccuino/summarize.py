@@ -66,6 +66,11 @@ ASK_PROMPT = """You are helping the user during (or right after) a meeting. Belo
 transcript {scope}: it can contain recognition errors, mentally fix the obvious ones but do NOT invent.
 "Me" (or "Io") is the user, "Call" are the remote participants ("Call A", "Call B", … or a name: distinct voices of
 the call; other labels are distinct speakers).
+If the user tells you who one of the "Call A", "Call B", … voices is, do NOT say you cannot change labels: the program
+applies it. Confirm in one short sentence and add, as the last lines of the reply, `NAME|Call X|Name` (the whole
+call) or, if the user says it holds only from a certain point onward, `NAME|Call X|Name|MM:SS` with the transcript
+timestamp (as written in the transcript, e.g. 12:30 or 1:02:30) where it starts. One line per voice. Only when the
+user states it explicitly; never guess.
 {extra}
 Answer briefly and directly, in the language of the question, in plain text suited to a terminal
 (lists with "-", no tables). Do not use tools, do not read files: you already have everything you need.

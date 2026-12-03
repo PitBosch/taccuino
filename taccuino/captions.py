@@ -231,7 +231,7 @@ class Captions:
                     ok = i in fixed
                     if ok:
                         self.fixed_shown.add(i)
-                    self.q.put(("line", (i, Line(l.start, l.end, lt.who(l.speaker, names), fixed.get(i, l.text)), ok)))
+                    self.q.put(("line", (i, Line(l.start, l.end, lt.who(l.speaker, names, l.start), fixed.get(i, l.text)), ok)))
                 elif i in fixed and i not in self.fixed_shown:
                     self.fixed_shown.add(i)
                     self.q.put(("fix", (i, fixed[i])))
