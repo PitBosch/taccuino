@@ -26,6 +26,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tdt_loss import tdt_from_terms, tdt_loss  # noqa: E402
 
 
 def log(*a):
@@ -166,11 +167,114 @@ def collate(batch, time_mask=0.0, rng=None):
     return H, lens, Y, ylens
 
 
+def load_tau(batch):
+    """Cached alignments (expected emission frame per token), padded with +inf."""
+    U = max(len(r["tokens"]) for r in batch)
+    tau = torch.full((len(batch), U), float("inf"))
+    for i, r in enumerate(batch):
+        t = torch.from_numpy(np.load(r["cache"][:-4] + ".align.npy"))
+        tau[i, :t.shape[0]] = t
+    return tau
+
+
 def loss_on(m, H, lens, Y, ylens, split):
     enc = upper_forward(m, H, lens, split)
     dec, tlen, _ = m.decoder(targets=Y, target_length=ylens)
-    joint = m.joint.joint(enc.transpose(1, 2), dec.transpose(1, 2))
-    return m.loss(log_probs=joint, targets=Y, input_lengths=lens, target_lengths=tlen)
+    saved = m.joint.log_softmax
+    m.joint.log_softmax = False  # raw logits: the loss normalises vocab and durations separately (saves a copy)
+    try:
+        joint = m.joint.joint(enc.transpose(1, 2), dec.transpose(1, 2))
+    finally:
+        m.joint.log_softmax = saved
+    # NeMo's TDT loss is CUDA-only: plain-PyTorch version (verified against NeMo's reference loop)
+    lc = m.cfg.loss.tdt_kwargs
+    return tdt_loss(joint, Y, lens, ylens, blank=m.decoder.blank_idx, durations=list(lc.durations),
+                    sigma=float(lc.get("sigma", 0.0)), reduction="mean_volume")
+
+
+BAND_FILL = -50.0  # log-prob for lattice nodes outside the band (exp(-50) ~ 0, keeps cumsums well conditioned)
+
+
+def node_terms(m, logits, tok):
+    """logits (B,T,K,V') raw; tok (B,T,K) the next label at each node -> blank, emit, dur log-probs."""
+    lc = m.cfg.loss.tdt_kwargs
+    nd = len(lc.durations)
+    sigma = float(lc.get("sigma", 0.0))
+    lab = logits[..., :-nd]
+    lse = torch.logsumexp(lab, dim=-1)
+    blank = lab[..., m.decoder.blank_idx] - lse - sigma
+    emit = lab.gather(-1, tok[..., None]).squeeze(-1) - lse - sigma
+    dur = torch.log_softmax(logits[..., -nd:], dim=-1)
+    return blank, emit, dur
+
+
+def loss_on_band(m, H, lens, Y, ylens, tau, split, W):
+    """TDT loss with the joint evaluated only on a band of 2W+1 label positions per frame, centred on the
+    alignment tau (expected emission frame of each token, from the starting model). Joint cost / (U+1)/(2W+1)."""
+    enc = upper_forward(m, H, lens, split)                      # (B,D,T)
+    dec, _, _ = m.decoder(targets=Y, target_length=ylens)        # (B,D,U1)
+    B, _, T = enc.shape
+    U1 = dec.shape[2]
+    fp = m.joint.project_encoder(enc.transpose(1, 2))            # (B,T,Hj)
+    gp = m.joint.project_prednet(dec.transpose(1, 2))            # (B,U1,Hj)
+    K = min(2 * W + 1, U1)
+    c = (tau[:, None, :] < torch.arange(T, dtype=tau.dtype)[None, :, None]).sum(-1)   # tokens before t
+    lo = (c - W).clamp(min=0)
+    lo = torch.minimum(lo, (ylens + 1 - K).clamp(min=0)[:, None])
+    pos = lo[..., None] + torch.arange(K)[None, None, :]         # (B,T,K) distinct, < U1
+    Hj = gp.shape[-1]
+    gb = gp.gather(1, pos.reshape(B, T * K, 1).expand(-1, -1, Hj)).reshape(B, T, K, Hj)
+    logits = m.joint.joint_net(fp[:, :, None, :] + gb)           # (B,T,K,V')
+    Yp = torch.cat([Y, Y.new_zeros(B, 1)], dim=1)                # next-label per node; last is dummy
+    tok = Yp.gather(1, pos.reshape(B, T * K)).reshape(B, T, K)
+    blank_b, emit_b, dur_b = node_terms(m, logits, tok)
+    nd = dur_b.shape[-1]
+    full = lambda: logits.new_full((B, T, U1), BAND_FILL)        # noqa: E731
+    blank = full().scatter(2, pos, blank_b)
+    emit = full().scatter(2, pos, emit_b)[:, :, :U1 - 1]
+    dur = logits.new_full((B, T, U1, nd), BAND_FILL).scatter(2, pos[..., None].expand(-1, -1, -1, nd), dur_b)
+    lc = m.cfg.loss.tdt_kwargs
+    return tdt_from_terms(blank, emit, dur, lens, ylens, list(lc.durations), reduction="mean_volume")
+
+
+def cmd_align(a):
+    """Expected emission frame of every token under the starting model (TDT forward-backward), per clip."""
+    torch.set_num_threads(a.threads)
+    m = load_model(a.nemo)
+    rows = read_manifest(os.path.join(a.cache, "index.json"))
+    t0, aud = time.time(), 0.0
+    for i, r in enumerate(rows):
+        out = r["cache"][:-4] + ".align.npy"
+        if os.path.exists(out) or not r["tokens"]:
+            continue
+        tau = align_one(m, r, a.split)
+        np.save(out, tau.numpy().astype(np.float32))
+        aud += r["duration"]
+        if (i + 1) % 200 == 0:
+            log(f"aligned {i + 1}/{len(rows)}  {aud / 3600:.2f} h in {(time.time() - t0) / 60:.1f} min")
+    log(f"align done in {(time.time() - t0) / 60:.1f} min")
+
+
+def align_one(m, r, split):
+    lc = m.cfg.loss.tdt_kwargs
+    if True:
+        H, lens, Y, ylens = collate([r])
+        with torch.no_grad():
+            enc = upper_forward(m, H, lens, split)
+            dec, _, _ = m.decoder(targets=Y, target_length=ylens)
+            m.joint.log_softmax = False
+            logits = m.joint.joint(enc.transpose(1, 2), dec.transpose(1, 2))
+            Yp = torch.cat([Y, Y.new_zeros(1, 1)], dim=1)
+            tok = Yp[:, None, :].expand(1, logits.shape[1], -1)
+            blank, emit, dur = node_terms(m, logits, tok)
+        emit = emit[:, :, :-1].clone().requires_grad_(True)
+        loss = tdt_from_terms(blank, emit, dur, lens, ylens, list(lc.durations), reduction="sum")
+        loss.backward()
+        post = (-emit.grad[0]).clamp(min=0)                      # (T,U) emission posterior of token u at t
+        t = torch.arange(post.shape[0], dtype=post.dtype)[:, None]
+        tau = (post * t).sum(0) / post.sum(0).clamp(min=1e-8)
+        m.joint.log_softmax = None
+        return tau
 
 
 def load_index(cache_dir, max_tokens_per_frame=1.0):
@@ -239,7 +343,10 @@ def cmd_train(a):
             for g in opt.param_groups:
                 g["lr"] = lr_at(state["step"])
             t0 = time.time()
-            loss = loss_on(m, H, lens, Y, ylens, a.split)
+            if a.band > 0:
+                loss = loss_on_band(m, H, lens, Y, ylens, load_tau(bl[bi]), a.split, a.band)
+            else:
+                loss = loss_on(m, H, lens, Y, ylens, a.split)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             gn = torch.nn.utils.clip_grad_norm_(params, a.clip)
@@ -347,11 +454,13 @@ def cmd_export(a):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("cache", "train", "eval", "export"):
+    for name in ("cache", "align", "train", "eval", "export"):
         p = sub.add_parser(name)
         p.add_argument("--nemo", required=True)
         p.add_argument("--threads", type=int, default=4)
         p.add_argument("--split", type=int, default=16)
+        if name == "align":
+            p.add_argument("--cache", required=True)
         if name == "cache":
             p.add_argument("--manifest", required=True)
             p.add_argument("--out", required=True)
@@ -373,13 +482,15 @@ def main():
             p.add_argument("--max-minutes", type=float, default=60)
             p.add_argument("--limit-hours", type=float, default=0)
             p.add_argument("--seed", type=int, default=1)
+            p.add_argument("--band", type=int, default=0,
+                           help="W > 0: joint only on 2W+1 label positions per frame around the cached alignment")
         if name == "eval":
             p.add_argument("--ckpt")
         if name == "export":
             p.add_argument("--ckpt", required=True)
             p.add_argument("--out", required=True)
     a = ap.parse_args()
-    {"cache": cmd_cache, "train": cmd_train, "eval": cmd_eval, "export": cmd_export}[a.cmd](a)
+    {"cache": cmd_cache, "align": cmd_align, "train": cmd_train, "eval": cmd_eval, "export": cmd_export}[a.cmd](a)
 
 
 if __name__ == "__main__":
