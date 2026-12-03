@@ -20,8 +20,10 @@ samples them every 50 ms from `/proc/<pid>/fdinfo` of the DRM file descriptors (
 adds them to RSS. Pure RSS, GPU memory and the compile/load peak (RSS during model load/compile, which can be far
 above the steady state) are reported as separate columns, but the ranking uses the total.
 
-Quality gate (provisional, to be confirmed by the referee in Phase 2): WER vs turbo on test/ close to the noise
-floor. Measured floor: the SAME turbo int8 model on CPU instead of GPU scores 6.7% WER / 6.0% CER against the
+**Gate (phase 2, confirmed by the user): plain WER <= 7.7% on test (turbo int8 on CPU 6.68% + 1 point) and
+RTF < 1. Rank: lowest peak total among candidates passing the gate; within 30 MB the better WER wins.**
+The leaderboard also shows "WER excl. catastrophic" (segments with > 100 errors dropped), informative only.
+Background: WER vs turbo has a noise floor. Measured floor: the SAME turbo int8 model on CPU instead of GPU scores 6.7% WER / 6.0% CER against the
 GPU references (errors spread thin over many segments), so any numeric change costs a few percent without a
 real quality loss; compare with the `baseline-xe-turbo-int8-cpu` row, and look at "WER vs silver" too
 (GPU 25.1%, CPU 22.3%; the GPU figure includes one 216-word repetition loop). Report your own estimate on
@@ -38,6 +40,7 @@ calib/ in log.md.
  "cmd": ["infer.py", "--device", "GPU"],       // run with cwd = the candidate dir
  "model_paths": ["model", "ov_cache"],         // every file you read at load time (evicted for the cold run)
  "cache_paths": ["ov_cache"],                  // regenerable compile caches: DELETED before the first-start run
+ "mode": "live",                               // live (model resident, segment by segment) or batch (phased)
  "variants": {"cpu": {"cmd": ["infer.py", "--device", "CPU"], "notes": "..."}}}
 ```
 

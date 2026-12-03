@@ -83,17 +83,32 @@ def daemon_state() -> tuple[bool, str]:
     return idle, out.strip()
 
 
-def take_lock(wait: bool):
+def take_lock(wait: bool, timeout_s: float = 3 * 3600):
+    """Non-blocking try; with wait, a BLOCKING flock (queued fairly with the other `flock` waiters, unlike
+    polling, which starves behind them) interrupted by SIGALRM after timeout_s."""
+    import signal
     f = open(LOCK, "a")
-    while True:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return f
-        except BlockingIOError:
-            if not wait:
-                sys.exit(f"REFUSED: another heavy job holds {LOCK}")
-            print("waiting for heavy.lock ...", flush=True)
-            time.sleep(30)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except BlockingIOError:
+        if not wait:
+            sys.exit(f"REFUSED: another heavy job holds {LOCK}")
+    print(f"waiting for heavy.lock (blocking, timeout {timeout_s/60:.0f} min) ...", flush=True)
+
+    def _alarm(*_):
+        raise TimeoutError
+
+    old = signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(max(1, int(timeout_s)))
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX)
+    except TimeoutError:
+        sys.exit(f"REFUSED: heavy.lock still held after {timeout_s/60:.0f} min")
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+    return f
 
 
 def wait_idle(wait: bool) -> list[str]:
@@ -275,6 +290,14 @@ def run_once(python, cmd, cdir, audio_list, out_jsonl, log_path) -> dict:
     except OSError:
         pass
     ready = next((t for t, m in marks if m == "ready"), None)
+    lat, start = [], None   # per-segment latency: PHASE encoder -> next PHASE idle
+    for t, m in marks:
+        if m == "encoder":
+            start = t
+        elif m == "idle" and start is not None:
+            lat.append(t - start)
+            start = None
+    lat.sort()
 
     def peak(sel, key):
         vals = [key(x) for x in s.samples if sel(x)]
@@ -297,6 +320,10 @@ def run_once(python, cmd, cdir, audio_list, out_jsonl, log_path) -> dict:
         "memavailable_drop_mb": avail0 - s.min_avail,
         "reported_gpumem_peak_mb": max(gpumem) if gpumem else None,
         "phase_markers": sorted({m for _, m in marks}),
+        "latency_n": len(lat),
+        "latency_median_s": round(lat[len(lat) // 2], 3) if lat else None,
+        "latency_p95_s": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))], 3) if lat else None,
+        "latency_max_s": round(lat[-1], 3) if lat else None,
     }
     for k, v in list(res.items()):
         if k.endswith("_mb") and isinstance(v, (int, float)) and k != "reported_gpumem_peak_mb":
@@ -310,6 +337,9 @@ def run_once(python, cmd, cdir, audio_list, out_jsonl, log_path) -> dict:
 
 
 # ---------------------------------------------------------------- scoring
+
+CATASTROPHIC = 100
+GATE_WER, GATE_RTF = 0.077, 1.0   # phase 2, user-confirmed: turbo int8 on CPU (6.68%) + 1 point; RTF < 1
 
 def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
     import jiwer
@@ -334,6 +364,10 @@ def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
         o = jiwer.process_words(r, h)
         rows.append([i, r, h, round(o.wer, 3), o.substitutions + o.deletions + o.insertions])
     o = jiwer.process_words(refs_n, hyps_n)
+    # catastrophic = > CATASTROPHIC errors on one segment: a repetition loop in the hyp or in the ref
+    errs = [r[4] for r in rows if r[1]]
+    keep = [k for k, e in enumerate(errs) if e <= CATASTROPHIC]
+    o2 = jiwer.process_words([refs_n[k] for k in keep], [hyps_n[k] for k in keep]) if keep else None
     with open(os.path.join(outdir, "per_segment.tsv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, delimiter="\t")
         w.writerow(["id", "ref_norm", "hyp_norm", "wer", "errors"])
@@ -342,13 +376,17 @@ def score(hyp_jsonl: str, ids: list[str], refdir: str, outdir: str) -> dict:
             "sub": o.substitutions, "del": o.deletions, "ins": o.insertions,
             "ref_words": sum(len(r.split()) for r in refs_n), "segments": len(refs_n),
             "empty_refs_skipped": empty_ref, "missing_hyps": missing,
-            "empty_hyps": sum(1 for h in hyps_n if not h)}
+            "empty_hyps": sum(1 for h in hyps_n if not h),
+            "catastrophic_segments": len(errs) - len(keep),
+            "wer_excl_catastrophic": round(o2.wer, 4) if o2 else None,
+            "max_segment_errors": max(errs) if errs else 0}
 
 
 # ---------------------------------------------------------------- leaderboard
 
-COLS = ["candidate", "author", "peak total (RSS+GPU) MB", "peak RSS MB", "peak GPU MB", "load/compile peak RSS MB",
-        "encoder peak (tot/RSS) MB", "decoder peak (tot/RSS) MB", "WER", "CER", "WER vs silver", "RTF",
+COLS = ["rank", "candidate", "author", "mode", "gate", "peak total (RSS+GPU) MB", "peak RSS MB", "peak GPU MB",
+        "load/compile peak RSS MB", "encoder peak (tot/RSS) MB", "decoder peak (tot/RSS) MB", "WER",
+        "WER excl. catastrophic (n)", "CER", "WER vs silver", "RTF", "segment latency median/p95 s",
         "load warm/cold/first-start s", "first-start peak (tot/RSS) MB", "notes"]
 
 
@@ -359,17 +397,39 @@ def leaderboard():
         if not r.get("official"):
             continue
         m = r["memory"]
+        sc = r["score"]
+        w = r.get("warm_run", {})
         f2 = lambda a, b: f"{a if a is not None else '-'} / {b if b is not None else '-'}"  # noqa: E731
-        rows.append((m["peak_total_mb"] or 0, [
-            r["label"], r.get("author", ""), m["peak_total_mb"], m["peak_rss_mb"], m["peak_gpu_mb"],
+        ok = (r.get("warm_run", {}).get("returncode") == 0 and sc["missing_hyps"] == 0 and sc["wer"] <= GATE_WER
+              and r["rtf"] is not None and r["rtf"] < GATE_RTF)
+        exc = sc.get("wer_excl_catastrophic")
+        rows.append([ok, m["peak_total_mb"] or 0, sc["wer"], [
+            r["label"], r.get("author", ""), r.get("mode") or "?", "PASS" if ok else "fail",
+            m["peak_total_mb"], m["peak_rss_mb"], m["peak_gpu_mb"],
             m["load_peak_rss_mb"], f2(m["encoder_peak_total_mb"], m["encoder_peak_rss_mb"]),
             f2(m["decoder_peak_total_mb"], m["decoder_peak_rss_mb"]),
-            f"{r['score']['wer']*100:.2f}%", f"{r['score']['cer']*100:.2f}%",
+            f"{sc['wer']*100:.2f}%",
+            f"{exc*100:.2f}% ({sc.get('catastrophic_segments')})" if exc is not None else "-",
+            f"{sc['cer']*100:.2f}%",
             f"{r['score_vs_silver']['wer']*100:.2f}%" if r.get("score_vs_silver") else "-", f"{r['rtf']:.3f}",
+            f2(w.get("latency_median_s"), w.get("latency_p95_s")),
             f"{r['load_warm_s']} / {r['load_cold_s']} / {r.get('load_first_start_s') or '-'}",
             f2(r.get("first_start_peak_total_mb"), r.get("first_start_peak_rss_mb")),
-            r.get("notes", "").replace("|", "/")]))
-    rows.sort(key=lambda x: x[0])
+            (r.get("notes", "") + (" " + r["referee_notes"] if r.get("referee_notes") else "")).replace("|", "/")]])
+    # passing candidates by peak total; within 30 MB of the one above, the better WER goes first
+    rows.sort(key=lambda x: (not x[0], x[1]))
+    for _ in range(len(rows)):
+        for k in range(len(rows) - 1):
+            a, b = rows[k], rows[k + 1]
+            if a[0] and b[0] and b[1] - a[1] <= 30 and b[2] < a[2]:
+                rows[k], rows[k + 1] = b, a
+    rank = 0
+    for x in rows:
+        if x[0] and not x[3][0].startswith("baseline"):
+            rank += 1
+            x[3].insert(0, str(rank))
+        else:
+            x[3].insert(0, "-")
     with open(os.path.join(ARENA, "LEADERBOARD.md"), "w", encoding="utf-8") as f:
         f.write("# Leaderboard (official measurements by the referee)\n\n"
                 "Ranking metric: **peak total = peak over time of (RSS of the process tree + GPU buffers in system "
@@ -386,10 +446,18 @@ def leaderboard():
                 "transcript.json (live turbo/Parakeet output corrected by Haiku), informative. "
                 "RTF = transcription wall time / audio time (warm run). Load = launch -> ready; first-start = with "
                 "compile caches deleted and files evicted.\n\n"
+                f"**Gate** (phase 2, confirmed by the user): plain WER <= {GATE_WER*100:.1f}% (turbo int8 on CPU 6.68% "
+                f"+ 1 point) and RTF < {GATE_RTF:g}. **Rank**: lowest peak total among candidates passing the gate; "
+                "within 30 MB the better WER wins (baselines are not ranked). 'WER excl. catastrophic' drops segments "
+                f"with > {CATASTROPHIC} errors (a repetition loop in the hyp or in the ref; n = how many), shown only. "
+                "**Mode**: live = one process keeps the model loaded and transcribes segment by segment (usable for "
+                "Taccuino's live path); batch = phased (e.g. all encoders, then all decoders), suited only to the "
+                "final transcription. Segment latency = PHASE encoder -> PHASE idle per file, when the candidate "
+                "emits both markers (in batch mode it is not a per-segment latency).\n\n"
                 f"Updated {dt.datetime.now():%Y-%m-%d %H:%M}. Details: results/<candidate>/latest.json.\n\n")
         f.write("| " + " | ".join(COLS) + " |\n|" + "---|" * len(COLS) + "\n")
-        for _, r in rows:
-            f.write("| " + " | ".join(str(x) for x in r) + " |\n")
+        for x in rows:
+            f.write("| " + " | ".join(str(c) for c in x[3]) + " |\n")
 
 
 def steady_memory(r: dict) -> dict:
@@ -404,6 +472,26 @@ def steady_memory(r: dict) -> dict:
     return mem
 
 
+def latency_from_log(path: str) -> dict:
+    lat, start = [], None
+    try:
+        for line in open(path, encoding="utf-8"):
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] == "PHASE":
+                if parts[2] == "encoder":
+                    start = float(parts[0])
+                elif parts[2] == "idle" and start is not None:
+                    lat.append(float(parts[0]) - start)
+                    start = None
+    except OSError:
+        return {}
+    lat.sort()
+    if not lat:
+        return {}
+    return {"latency_n": len(lat), "latency_median_s": round(lat[len(lat) // 2], 3),
+            "latency_p95_s": round(lat[min(len(lat) - 1, int(len(lat) * 0.95))], 3), "latency_max_s": round(lat[-1], 3)}
+
+
 def rescore():
     for f in glob.glob(os.path.join(ARENA, "results", "*", "latest.json")):
         r = json.load(open(f))
@@ -416,6 +504,9 @@ def rescore():
             os.makedirs(os.path.join(out, "silver"), exist_ok=True)
             r["score_vs_silver"] = score(os.path.join(out, "hyps.jsonl"), ids, os.path.join(BENCH, "refs", "silver"),
                                          os.path.join(out, "silver"))
+        lat = latency_from_log(os.path.join(out, "warm.log"))
+        if lat and r.get("warm_run"):
+            r["warm_run"].update(lat)
         r["memory"] = steady_memory(r)
         r["rescored"] = dt.datetime.now().isoformat(timespec="seconds")
         for p in (f, os.path.join(out, "result.json")):
@@ -435,11 +526,23 @@ def main():
     ap.add_argument("--no-compile-run", action="store_true", help="skip the first-start run (cache_paths)")
     ap.add_argument("--official", action="store_true", help="referee only: write latest.json + LEADERBOARD.md")
     ap.add_argument("--wait", action="store_true", help="wait for the lock / an idle daemon instead of refusing")
+    ap.add_argument("--wait-timeout", type=float, default=180, help="minutes to wait for the lock with --wait")
+    ap.add_argument("--mode", choices=["live", "batch"], help="override candidate.json 'mode'")
     ap.add_argument("--leaderboard-only", action="store_true")
+    ap.add_argument("--annotate", nargs=2, metavar=("LABEL", "TEXT"),
+                    help="set the referee note of results/LABEL/latest.json (shown in the leaderboard), then exit")
+    ap.add_argument("--referee-note", default="", help="referee note stored with this measurement")
     ap.add_argument("--rescore", action="store_true",
                     help="recompute WER/CER of every results/*/latest.json (e.g. after hand-corrected refs), "
                          "then the leaderboard; CANDIDATE is ignored")
     a = ap.parse_args()
+    if a.annotate:
+        f = os.path.join(ARENA, "results", a.annotate[0], "latest.json")
+        r = json.load(open(f))
+        r["referee_notes"] = a.annotate[1]
+        json.dump(r, open(f, "w"), indent=1)
+        leaderboard()
+        return
     if a.rescore:
         rescore()
     if a.leaderboard_only or a.rescore:
@@ -454,7 +557,7 @@ def main():
     python = os.path.expanduser(cfg.get("python", os.path.join(ARENA, ".venv", "bin", "python")))
     cmd = cfg.get("cmd", ["infer.py"])
 
-    lock = take_lock(a.wait)
+    lock = take_lock(a.wait, a.wait_timeout * 60)
     notes = wait_idle(a.wait)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = os.path.join(ARENA, "results", label, stamp)
@@ -467,7 +570,8 @@ def main():
     audio_s = sum(sf.info(f).duration for f in files)
     mfiles = model_files(cdir, cfg.get("model_paths", []))
     result = {"label": label, "candidate": cfg["name"], "variant": a.variant, "author": cfg.get("author", ""),
-              "notes": cfg.get("notes", ""), "official": a.official, "stamp": stamp, "set": a.set,
+              "notes": cfg.get("notes", ""), "official": a.official, "mode": a.mode or cfg.get("mode"),
+              "referee_notes": a.referee_note, "stamp": stamp, "set": a.set,
               "n_files": len(files), "audio_s": round(audio_s, 1), "cmd": [python, *cmd],
               "loadavg_before": os.getloadavg(), "cpu_busy_before_pct": psutil.cpu_percent(interval=2),
               "wait_notes": notes}
