@@ -1,21 +1,23 @@
 """Bench-interface inference with separate OpenVINO encoder/decoder models (challenger B, "loading architecture").
 
-    python infer.py --audio-list LIST --out OUT.jsonl --model DIR [--mode live|twophase]
-                    [--enc-device GPU|CPU] [--dec-device GPU|CPU] [--enc-model DIR] [--cache DIR|none]
-                    [--kv u8|f16|none] [--no-loop-guard] [--work DIR]
+    python infer.py --audio-list LIST --out OUT.jsonl --model DIR [--mode live|phased]
+                    [--enc-parts N] [--enc-model DIR] [--enc-device CPU|GPU] [--dec-device CPU|GPU]
+                    [--cache DIR|none] [--drop SEC] [--arenas N] [--warmup] [--no-loop-guard] [--work DIR]
 
 Modes
-  live      one process, encoder and decoder both resident, per segment: mel -> encoder -> greedy decode.
-            (what Taccuino's live transcription needs: latency per segment = encoder + decode)
-  twophase  the launcher (stdlib only, ~10 MB) runs two worker processes one after the other:
-              1. encoder worker: loads only the encoder, encodes every file, writes the hidden states (f16 .npy)
-                 to --work, exits;
-              2. decoder worker: loads only the decoder, decodes every hidden state, writes OUT.jsonl, exits.
-            Only one of the two models is resident at any time (fits the final transcription of a meeting, not
-            live captions).
+  live    one process, encoder and decoder both resident; per segment: mel -> encoder -> greedy decode.
+          What Taccuino's live transcription needs: latency per segment = encoder + decode.
+  phased  (alias: twophase) a stdlib-only launcher runs one worker process per phase, one after the other, so only
+          one model (part) is resident at any time:
+            encoder phase(s): with --enc-parts N the encoder is split into N layer ranges
+              (export_split.py: openvino_encoder_part{i}.xml in --enc-model); phase i loads only part i, runs it on
+              every segment (mel for part 0, the previous part's hidden state from --work otherwise), writes the
+              hidden states back to --work (f32 .npy, on disk) and exits; N=0 = the whole encoder in one phase;
+            decoder phase: loads only the decoder, decodes every stored hidden state, writes OUT.jsonl.
+          Fits a final/batch transcription of a meeting, not live captions.
 
-Phase markers on stderr: PHASE ready (after the first model load), PHASE encoder / PHASE decoder per file,
-PHASE idle. GPUMEM <MiB> lines = this process' drm-resident-system0 (informative).
+Phase markers on stderr: PHASE ready (once, after the first model is loaded), PHASE encoder / PHASE decoder per
+segment, PHASE idle. GPUMEM <MiB> = this process' drm-resident-system0 (informative).
 """
 import argparse
 import json
@@ -27,14 +29,16 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def args():
+def args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--audio-list", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--model", required=True, help="dir with openvino_{encoder,decoder}_model + tokenizer.json")
-    ap.add_argument("--enc-model", default=None, help="dir with an alternative openvino_encoder_model.xml")
-    ap.add_argument("--dec-model", default=None, help="dir with an alternative openvino_decoder_model.xml")
-    ap.add_argument("--mode", default="live", choices=["live", "twophase", "_enc", "_dec"])
+    ap.add_argument("--model", required=True, help="dir with openvino_decoder_model + tokenizer.json (+ encoder)")
+    ap.add_argument("--enc-model", default=None, help="dir with the encoder IR(s) (default: --model)")
+    ap.add_argument("--dec-model", default=None, help="dir with the decoder IR (default: --model)")
+    ap.add_argument("--enc-parts", type=int, default=0, help="encoder split in N parts (phased mode)")
+    ap.add_argument("--mode", default="live", choices=["live", "phased", "twophase"])
+    ap.add_argument("--phase", default=None, help=argparse.SUPPRESS)  # internal: enc<i> | dec
     ap.add_argument("--enc-device", default="GPU")
     ap.add_argument("--dec-device", default="GPU")
     ap.add_argument("--cache", default="ov_cache", help="CACHE_DIR root ('none' = no cache)")
@@ -42,13 +46,17 @@ def args():
     ap.add_argument("--enc-precision", default="none", help="INFERENCE_PRECISION_HINT for the encoder")
     ap.add_argument("--dec-precision", default="none", help="INFERENCE_PRECISION_HINT for the decoder")
     ap.add_argument("--threads", type=int, default=0, help="INFERENCE_NUM_THREADS on CPU (0 = default)")
+    ap.add_argument("--dec-threads", type=int, default=0, help="INFERENCE_NUM_THREADS for the decoder on CPU")
+    ap.add_argument("--static", action="store_true", help="reshape encoder inputs to batch 1 (static shapes)")
     ap.add_argument("--no-loop-guard", action="store_true")
+    ap.add_argument("--detok", default="py", choices=["py", "hf"],
+                    help="py = pure-Python byte-level BPE (~10 MB), hf = tokenizers (~30 MB)")
     ap.add_argument("--drop", type=float, default=0.0,
                     help="period (s) of madvise(DONTNEED) on the read-only mmapped model/cache files (0 = off)")
     ap.add_argument("--arenas", type=int, default=0, help="glibc M_ARENA_MAX (0 = default)")
     ap.add_argument("--warmup", action="store_true", help="one dummy inference per model before PHASE ready")
-    ap.add_argument("--work", default="work", help="hidden-state dir for twophase (deleted at the end)")
-    return ap.parse_args()
+    ap.add_argument("--work", default="work", help="hidden-state dir for phased mode (deleted at the end)")
+    return ap.parse_args(argv)
 
 
 def x(p):
@@ -63,9 +71,11 @@ def props(a, device, which):
         p["CACHE_DIR"] = d
     if device.startswith("GPU"):
         p.update(GPU_QUEUE_THROTTLE="LOW", GPU_HOST_TASK_PRIORITY="LOW")
+    elif which == "dec" and a.dec_threads:
+        p["INFERENCE_NUM_THREADS"] = a.dec_threads
     elif a.threads:
         p["INFERENCE_NUM_THREADS"] = a.threads
-    prec = a.enc_precision if which == "enc" else a.dec_precision
+    prec = a.dec_precision if which == "dec" else a.enc_precision
     if prec != "none":
         p["INFERENCE_PRECISION_HINT"] = prec
     if which == "dec" and a.kv != "none":
@@ -92,57 +102,68 @@ def worker(a):
     import whisper_ov_common as w
 
     files = w.read_list(a.audio_list)
-    core = ov.Core()
     model = x(a.model)
-    enc_xml = os.path.join(x(a.enc_model) or model, "openvino_encoder_model.xml")
-    dec_xml = os.path.join(x(a.dec_model) or model, "openvino_decoder_model.xml")
-    enc = dec = tok = None
-    if a.mode in ("live", "_enc"):
-        enc = w.Encoder(core, enc_xml, a.enc_device, props(a, a.enc_device, "enc"))
-    if a.mode in ("live", "_dec"):
-        dec = w.Decoder(core, dec_xml, a.dec_device, props(a, a.dec_device, "dec"), gen_cfg=model,
-                        loop_guard=not a.no_loop_guard)
-        tok = w.Detok(model)
+    enc_dir = x(a.enc_model) or model
+    dec_dir = x(a.dec_model) or model
+    phase = a.phase or "live"
+    part = int(phase[3:]) if phase.startswith("enc") else None
+    first_phase = phase in ("live", "enc0")
+    work = x(a.work)
+
+    core = ov.Core()
     dropper = None
     if a.drop > 0:
-        roots = [model, x(a.enc_model) or model, x(a.dec_model) or model]
-        if a.cache != "none":
-            roots.append(x(a.cache))
+        roots = [model, enc_dir, dec_dir] + ([x(a.cache)] if a.cache != "none" else [])
         dropper = w.FileDropper(roots, a.drop)
+    enc = dec = tok = None
+    if phase == "live" or part is not None:
+        name = (f"openvino_encoder_part{part}.xml" if a.enc_parts else "openvino_encoder_model.xml")
+        enc = w.Encoder(core, os.path.join(enc_dir, name), a.enc_device,
+                        props(a, a.enc_device, f"enc{part if a.enc_parts else ''}"), static=a.static)
+    if phase in ("live", "dec"):
+        dec = w.Decoder(core, os.path.join(dec_dir, "openvino_decoder_model.xml"), a.dec_device,
+                        props(a, a.dec_device, "dec"), gen_cfg=model, loop_guard=not a.no_loop_guard)
+        tok = w.PyDetok(model) if a.detok == "py" else w.Detok(model)
     if a.warmup:
+        hw = None
         if enc is not None:
-            hw = enc(w.log_mel(np.zeros(16000, dtype=np.float32)))
-        else:
-            hw = np.zeros((1, 1500, 1280), dtype=np.float32)
+            inp = w.log_mel(np.zeros(16000, dtype=np.float32)) if part in (None, 0) else \
+                np.zeros((1, 1500, 1280), dtype=np.float32)
+            hw = enc(inp)
         if dec is not None:
-            dec.greedy(hw, max_new=2)
+            dec.greedy(hw if hw is not None and hw.shape[-1] == 1280 and phase == "live"
+                       else np.zeros((1, 1500, 1280), dtype=np.float32), max_new=2)
+            dec.steps = 0
         del hw
         if dropper:
             dropper.drop()
     w.malloc_trim()
     w.mark(f"GPUMEM {w.gpu_mib():.0f}")
-    if a.mode != "_dec":
+    if first_phase:
         w.mark("PHASE ready")
 
-    work = x(a.work)
-    out = open(a.out, "w" if a.mode != "_enc" else "a", encoding="utf-8") if a.mode != "_enc" else None
+    out = open(a.out, "w", encoding="utf-8") if dec is not None else None
     for i, f in enumerate(files):
-        sid = w.stem(f)
+        hp = os.path.join(work, f"{i:05d}.npy")
         if enc is not None:
             w.mark("PHASE encoder")
-            h = enc(w.log_mel(load_audio(f)))
-            if a.mode == "_enc":
-                np.save(os.path.join(work, f"{i:05d}.npy"), h.astype(np.float16))
+            inp = w.log_mel(load_audio(f)) if part in (None, 0) else np.load(hp)
+            h = enc(inp)
+            del inp
+            if part is not None:
+                np.save(hp, h)
+                del h
                 w.mark("PHASE idle")
                 continue
         else:
-            h = np.load(os.path.join(work, f"{i:05d}.npy")).astype(np.float32)
-            os.remove(os.path.join(work, f"{i:05d}.npy"))
+            h = np.load(hp)
+            os.remove(hp)
         w.mark("PHASE decoder")
         ids = dec.greedy(h)
+        del h
         text = tok(ids)
         w.mark("PHASE idle")
-        out.write(json.dumps({"id": sid, "text": text}, ensure_ascii=False) + "\n")
+        out.write(json.dumps({"id": w.stem(f), "text": text}, ensure_ascii=False) + "\n")
         out.flush()
         if a.arenas or a.drop:
             w.malloc_trim()
@@ -156,16 +177,15 @@ def worker(a):
 
 
 def launcher(a):
-    """Two-phase: stdlib-only parent, one worker process per phase."""
+    """Phased: stdlib-only parent, one worker process per phase, strictly one after the other."""
     work = x(a.work)
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
-    base = [sys.executable, os.path.abspath(__file__)] + [s for s in sys.argv[1:]]
-    i = base.index("--mode")
+    base = [sys.executable, os.path.abspath(__file__)] + sys.argv[1:]
+    phases = [f"enc{i}" for i in range(max(a.enc_parts, 1))] + ["dec"]
     try:
-        for phase in ("_enc", "_dec"):
-            cmd = base[:i + 1] + [phase] + base[i + 2:]
-            r = subprocess.run(cmd)
+        for ph in phases:
+            r = subprocess.run(base + ["--phase", ph])
             if r.returncode:
                 sys.exit(r.returncode)
     finally:
@@ -174,7 +194,7 @@ def launcher(a):
 
 if __name__ == "__main__":
     a = args()
-    if a.mode == "twophase":
+    if a.mode in ("phased", "twophase") and a.phase is None:
         launcher(a)
     else:
         worker(a)

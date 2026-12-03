@@ -32,6 +32,8 @@ def main():
     ap.add_argument("--prop", action="append", default=[])
     ap.add_argument("--kind", default="enc", choices=["enc", "dec"])
     ap.add_argument("--n", type=int, default=3)
+    ap.add_argument("--static", action="store_true", help="reshape the encoder input to [1,128,3000]")
+    ap.add_argument("--drop", type=float, default=0.0, help="FileDropper period during the run")
     a = ap.parse_args()
     import numpy as np
     import whisper_ov_common as w
@@ -50,20 +52,23 @@ def main():
         props.setdefault("GPU_HOST_TASK_PRIORITY", "LOW")
     t = time.time()
     m = core.read_model(a.xml)
+    if a.static:
+        m.reshape({0: [1, 128, 3000]})
     log("read_model", w.gpu_mib)
     c = core.compile_model(m, a.device, props)
     log(f"compile ({time.time() - t:.1f}s)", w.gpu_mib)
     del m
     w.malloc_trim()
     log("del model + trim", w.gpu_mib)
-    dr = w.FileDropper([os.path.dirname(a.xml)] + ([a.cache] if a.cache else []), 3600)
+    dr = w.FileDropper([os.path.dirname(a.xml)] + ([a.cache] if a.cache else []), a.drop or 3600)
     dr.drop()
     log("madvise files", w.gpu_mib)
     r = c.create_infer_request()
     for i in range(a.n):
         t = time.time()
         if a.kind == "enc":
-            r.infer({0: np.zeros((1, 128, 3000), np.float32)})
+            shp = (1, 1500, 1280) if c.input(0).get_partial_shape()[2].get_length() == 1280 else (1, 128, 3000)
+            r.infer({0: np.zeros(shp, np.float32)})
         else:
             r.reset_state()
             h = np.zeros((1, 1500, 1280), np.float32)

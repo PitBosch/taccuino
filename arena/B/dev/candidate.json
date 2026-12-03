@@ -185,6 +185,228 @@
     "~/.cache/taccuino-bench/arena/models/A-e4-d8"
    ],
    "cache_paths": []
+  },
+  "s4-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "4",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "~/.cache/taccuino-bench/arena/models/B-dec-int8-ext"
+   ],
+   "cache_paths": []
+  },
+  "s4e-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "4",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "--dec-model",
+    "~/.cache/taccuino-bench/arena/models/B-dec-int8-ext",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "~/.cache/taccuino-bench/arena/models/B-dec-int8-ext"
+   ],
+   "cache_paths": []
+  },
+  "s4e-kvu8-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "4",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "--dec-model",
+    "~/.cache/taccuino-bench/arena/models/B-dec-int8-ext",
+    "--kv",
+    "u8",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+    "~/.cache/taccuino-bench/arena/models/B-dec-int8-ext"
+   ],
+   "cache_paths": []
+  },
+  "s8-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "8",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "~/.cache/taccuino-bench/arena/models/A-e8-d4"
+   ],
+   "cache_paths": []
+  },
+  "s8-d4-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "8",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "--dec-model",
+    "~/.cache/taccuino-bench/arena/models/A-e8-d4",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "~/.cache/taccuino-bench/arena/models/A-e8-d4"
+   ],
+   "cache_paths": []
+  },
+  "s8-dt2-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "8",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "--dec-threads",
+    "2",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "~/.cache/taccuino-bench/arena/models/A-e8-d4"
+   ],
+   "cache_paths": []
+  },
+  "s8py-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "phased",
+    "--enc-parts",
+    "8",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/B-int8-split8"
+   ],
+   "cache_paths": []
+  },
+  "livepy-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "live",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov"
+   ],
+   "cache_paths": []
   }
  }
 }

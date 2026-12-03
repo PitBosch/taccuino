@@ -144,8 +144,12 @@ def log_mel(audio: np.ndarray, n_mels: int = 128) -> np.ndarray:
 # ------------------------------------------------------------------ models
 
 class Encoder:
-    def __init__(self, core, xml, device="GPU", props=None):
+    def __init__(self, core, xml, device="GPU", props=None, static=False):
         model = core.read_model(str(xml))
+        if static:
+            ps = model.input(0).get_partial_shape()
+            model.reshape({0: [1] + [d.get_length() if d.is_static else (128 if i == 0 else 3000)
+                                     for i, d in enumerate(list(ps)[1:])]})
         self.compiled = core.compile_model(model, device, props or {})
         del model
         self.req = self.compiled.create_infer_request()
@@ -191,6 +195,11 @@ class Decoder:
         self.compiled = core.compile_model(model, device, props or {})
         del model
         self.req = self.compiled.create_infer_request()
+        self.embeds = None
+        if any("inputs_embeds" in i.get_names() for i in self.compiled.inputs):
+            d = os.path.dirname(str(xml))
+            self.embeds = tuple(np.load(os.path.join(d, f"embed_tokens_{k}.npy"), mmap_mode="r")
+                                for k in ("q", "scale", "zp"))
         cfg = _load_gen_cfg(gen_cfg) if gen_cfg is not None else {}
         self.vocab = 51866
         self.suppress = np.array(cfg.get("suppress_tokens", []), dtype=np.int64)
@@ -213,7 +222,10 @@ class Decoder:
         out: list[int] = []
         t0 = time.perf_counter()
         for step in range(max_new or (self.max_length - len(self.prompt))):
-            req.infer({"input_ids": ids, "encoder_hidden_states": hidden, "beam_idx": self.beam0})
+            feed = {"input_ids": ids, "encoder_hidden_states": hidden, "beam_idx": self.beam0}
+            if self.embeds is not None:
+                feed["inputs_embeds"] = self.embed(ids)
+            req.infer(feed)
             self.steps += 1
             logits = req.get_tensor("logits").data[0, -1].astype(np.float32, copy=True)
             if logits.shape[0] > self.vocab:
@@ -236,6 +248,13 @@ class Decoder:
                     break
             ids = np.array([[tok]], dtype=np.int64)
         return out
+
+    def embed(self, ids: np.ndarray) -> np.ndarray:
+        """Rows of the int8 token-embedding table, dequantised like the IR: (q - zp) * scale."""
+        q, sc, zp = self.embeds
+        flat = ids.reshape(-1)
+        rows = (q[flat].astype(np.float32) - zp[flat].astype(np.float32)) * sc[flat]
+        return rows.reshape(ids.shape + (q.shape[1],)).astype(np.float32)
 
     def release(self):
         self.req = None
@@ -277,6 +296,34 @@ class FileDropper:
                 self.drop()
             except OSError:
                 pass
+
+
+def _bytes_to_unicode():
+    bs = list(range(ord("!"), ord("~") + 1)) + list(range(ord("\xa1"), ord("\xac") + 1)) + \
+        list(range(ord("\xae"), ord("\xff") + 1))
+    cs = bs[:]
+    n = 0
+    for b in range(256):
+        if b not in bs:
+            bs.append(b)
+            cs.append(256 + n)
+            n += 1
+    return dict(zip(bs, (chr(c) for c in cs)))
+
+
+class PyDetok:
+    """Pure-Python byte-level BPE detokenizer (vocab.json only): ~8 MB instead of ~30 MB for `tokenizers`."""
+
+    def __init__(self, model_dir):
+        with open(os.path.join(str(model_dir), "vocab.json"), encoding="utf-8") as f:
+            vocab = json.load(f)
+        self.id2tok = {i: t for t, i in vocab.items()}
+        del vocab
+        self.byte_of = {c: b for b, c in _bytes_to_unicode().items()}
+
+    def __call__(self, ids: list[int]) -> str:
+        s = "".join(self.id2tok.get(i, "") for i in ids if i < EOT)
+        return bytes(self.byte_of[c] for c in s if c in self.byte_of).decode("utf-8", errors="replace").strip()
 
 
 class Detok:
