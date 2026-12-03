@@ -4,3 +4,4 @@ __pycache__/
 *.s16le
 .claude/
 kernel.errors.txt
+calibration/
