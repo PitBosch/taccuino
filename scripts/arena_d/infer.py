@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--dec-device", default=None)
     ap.add_argument("--post-scale", action="store_true")
     ap.add_argument("--cache", default=None)
+    ap.add_argument("--no-guard", action="store_true", help="no repetition guard / length cap")
     ap.add_argument("--no-drop", action="store_true", help="keep the mmap-ed .bin pages in RSS")
     ap.add_argument("--threads", type=int, default=0, help="CPU: INFERENCE_NUM_THREADS (0 = default)")
     a = ap.parse_args()
@@ -65,7 +66,7 @@ def main():
             assert sr == 16000, f
             mark("PHASE encoder")
             h = enc(dstream.log_mel(x, filters))
-            ids = dec(h, on_first=lambda: mark("PHASE decoder"))
+            ids = dec(h, on_first=lambda: mark("PHASE decoder"), audio_s=None if a.no_guard else len(x) / 16000)
             text = detok(ids).strip()
             mark("PHASE idle")
             if a.device.startswith("GPU"):

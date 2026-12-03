@@ -417,13 +417,29 @@ class GreedyDecoder:
         self.mask = np.zeros(n_vocab, dtype=bool)  # like WhisperPipeline without timestamps: suppress_tokens only
         self.mask[self.suppress] = True
 
-    def __call__(self, enc_out, on_first=None) -> list[int]:
+    def __call__(self, enc_out, on_first=None, audio_s: float | None = None) -> list[int]:
         if not self.drop_pages:
-            return self._decode(enc_out, on_first)
+            return self._decode(enc_out, on_first, audio_s)
         with PageDropper("openvino_decoder_model.bin"):
-            return self._decode(enc_out, on_first)
+            return self._decode(enc_out, on_first, audio_s)
 
-    def _decode(self, enc_out, on_first=None) -> list[int]:
+    # repetition guard (greedy Whisper can loop on a phrase until the 448-token limit): stop when the last
+    # REP_MIN_TOKENS+ tokens are >= 3 copies of the same chunk (period <= REP_MAX_PERIOD) and keep one copy;
+    # and at most TOKENS_PER_S * audio seconds + 16 tokens (Italian speech is ~3-4 tokens/s)
+    REP_MAX_PERIOD, REP_MIN_TOKENS, TOKENS_PER_S = 40, 40, 10
+
+    @classmethod
+    def _repeat_cut(cls, out: list[int]) -> int | None:
+        n = len(out)
+        for p in range(1, min(cls.REP_MAX_PERIOD, n // 3) + 1):
+            k = 1
+            while (k + 1) * p <= n and out[n - (k + 1) * p:n - k * p] == out[n - p:]:
+                k += 1
+            if k >= 3 and k * p >= cls.REP_MIN_TOKENS:
+                return n - (k - 1) * p  # keep the first copy
+        return None
+
+    def _decode(self, enc_out, on_first=None, audio_s: float | None = None) -> list[int]:
         import openvino as ov
         r = self.req
         r.reset_state()
@@ -432,7 +448,8 @@ class GreedyDecoder:
         ids = list(self.prefix)
         cur = np.array([ids], dtype=np.int64)
         out = []
-        while len(ids) < self.max_len:
+        cap = self.max_len if audio_s is None else min(self.max_len, len(ids) + int(self.TOKENS_PER_S * audio_s) + 16)
+        while len(ids) < cap:
             r.set_tensor("input_ids", ov.Tensor(cur))
             r.infer()
             logits = r.get_tensor("logits").data[0, -1].copy()
@@ -446,5 +463,9 @@ class GreedyDecoder:
                 break
             out.append(tok)
             ids.append(tok)
+            cut = self._repeat_cut(out)
+            if cut is not None:
+                self.guard_hits = getattr(self, "guard_hits", 0) + 1
+                return out[:cut]
             cur = np.array([[tok]], dtype=np.int64)
         return out

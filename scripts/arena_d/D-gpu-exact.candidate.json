@@ -1,7 +1,7 @@
 {
  "name": "D-gpu-exact",
  "author": "D",
- "notes": "turbo int8, encoder layers streamed from disk (exact weights, f16 decompression), decoder resident, GPU",
+ "notes": "turbo int8, encoder layers streamed from disk (exact weights, f16 decompression), decoder resident, GPU, repetition guard",
  "cmd": [
   "../D-common/infer.py",
   "--model",

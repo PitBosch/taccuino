@@ -1,7 +1,7 @@
 {
  "name": "D-gpu-zp128",
  "author": "D",
- "notes": "turbo int8, encoder layers streamed from disk (requantized zp128, int8 GPU kernel), decoder resident, GPU",
+ "notes": "turbo int8, encoder layers streamed from disk (requantized zp128, int8 GPU kernel), decoder resident, GPU, repetition guard",
  "cmd": [
   "../D-common/infer.py",
   "--model",
