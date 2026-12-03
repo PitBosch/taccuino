@@ -42,6 +42,23 @@ def mem():
     return " ".join(f"{k}={v}" for k, v in st.items())
 
 
+def smaps_summary():
+    """RSS (MiB) by kind of mapping: heap, anonymous (with the sizes of the big ones), libraries, model files."""
+    kinds, big, cur = {}, [], None
+    for line in open("/proc/self/smaps"):
+        f = line.split()
+        if f and "-" in f[0] and not f[0].endswith(":"):
+            path = f[5] if len(f) > 5 else ""
+            cur = ("heap" if path == "[heap]" else "anon" if not path else
+                   "lib" if ".so" in path else "model" if path.endswith((".bin", ".blob")) else "other")
+        elif f and f[0] == "Rss:":
+            kb = int(f[1])
+            kinds[cur] = kinds.get(cur, 0) + kb
+            if cur == "anon" and kb > 8192:
+                big.append(kb // 1024)
+    return " ".join(f"{k}={v // 1024}" for k, v in sorted(kinds.items())) + f" anon_big={sorted(big, reverse=True)}"
+
+
 class FileDropper:
     """Background thread: madvise(MADV_DONTNEED) on the read-only file mappings of the model (.bin/.blob).
 
@@ -92,6 +109,7 @@ def main():
     ap.add_argument("--threads", type=int, default=0, help="INFERENCE_NUM_THREADS (CPU), 0 = default")
     ap.add_argument("--kv", default=None, help="KV_CACHE_PRECISION (u8/f16/f32)")
     ap.add_argument("--memstat", action="store_true")
+    ap.add_argument("--prop", action="append", default=[], help="extra OpenVINO property KEY=VALUE (repeatable)")
     ap.add_argument("--drop-period", type=float, default=0.0,
                     help="seconds between madvise(DONTNEED) of the mmapped model files (0 = off)")
     ap.add_argument("--warmup", action="store_true", help="one inference on 1 s of silence before PHASE ready")
@@ -120,6 +138,9 @@ def main():
             props["INFERENCE_NUM_THREADS"] = a.threads
     if a.kv:
         props["KV_CACHE_PRECISION"] = a.kv
+    for kv in a.prop:
+        k, v = kv.split("=", 1)
+        props[k] = int(v) if v.lstrip("-").isdigit() else v
     if a.memstat:
         mark("MEM start " + mem())
     if a.drop_period > 0:
@@ -162,6 +183,8 @@ def main():
             out.write(json.dumps({"id": os.path.splitext(os.path.basename(f))[0], "text": text},
                                  ensure_ascii=False) + "\n")
             out.flush()
+    if a.memstat:
+        mark("MEM smaps " + smaps_summary())
 
 
 if __name__ == "__main__":
