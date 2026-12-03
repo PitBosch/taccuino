@@ -1,0 +1,25 @@
+{
+ "name": "B-int8-s8-cpu",
+ "author": "B",
+ "notes": "stock turbo int8 (no requant), encoder IR split in 8 layer ranges; batch: 1 process per phase (8 encoder parts over all clips, then decoder), one part resident at a time; CPU, mmapped weight pages dropped, loop guard",
+ "cmd": ["infer.py", "--mode", "phased", "--enc-parts", "8",
+         "--model", "~/.cache/taccuino-bench/arena/models/B-int8-split8",
+         "--enc-device", "CPU", "--dec-device", "CPU",
+         "--drop", "0.02", "--arenas", "1", "--warmup", "--cache", "none", "--work", "work"],
+ "model_paths": ["~/.cache/taccuino-bench/arena/models/B-int8-split8"],
+ "cache_paths": [],
+ "variants": {
+  "s4": {"cmd": ["infer.py", "--mode", "phased", "--enc-parts", "4",
+                 "--model", "~/.cache/taccuino-bench/arena/models/B-int8-split4",
+                 "--enc-device", "CPU", "--dec-device", "CPU",
+                 "--drop", "0.02", "--arenas", "1", "--warmup", "--cache", "none", "--work", "work"],
+         "model_paths": ["~/.cache/taccuino-bench/arena/models/B-int8-split4"],
+         "notes": "same, encoder in 4 parts (fewer process launches, higher encoder-phase peak)"},
+  "live": {"cmd": ["infer.py", "--mode", "live",
+                   "--model", "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+                   "--enc-device", "CPU", "--dec-device", "CPU",
+                   "--drop", "0.02", "--arenas", "1", "--warmup", "--cache", "none"],
+           "model_paths": ["~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov"],
+           "notes": "live mode: stock int8 encoder+decoder both resident, own loop, CPU, pages dropped (reference for segment-by-segment use)"}
+ }
+}
