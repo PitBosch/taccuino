@@ -18,6 +18,11 @@ With `live_speakers` (default on) every committed "Call" line gets a voice embed
 worker restarts. When Haiku corrects the text (same call, no extra cost) it proposes a name for a voice only if the
 text makes it clear (they introduce themselves, they are called by name): `live.names.json`. Console, captions,
 notes and the final note show the name when there is one, otherwise "Call A".
+You can also tell Claude in the console who a voice is ("Call A is Marco", or "from minute 12 on, Call A is Marco"):
+the answer carries a `NAME|Call A|Marco[|12:30]` line that the program applies (`live.names.json`, or
+`live.renames.json` for "from a point onward"); on a meeting already processed `transcript.json` and the note's
+transcript are rewritten (run `taccuino summarize <dir>` to regenerate the notes' text). Needs the live transcript
+(not `final_transcribe`); "Me" cannot be renamed.
 
 - Measured cost (i5-1145G7): ~85 ms of CPU per line (≤ 3 s of speech), ~0.2 s to load the model at the first
   Call line, ~100 MB more RAM in the live worker. The model must already be downloaded (`taccuino download` or
