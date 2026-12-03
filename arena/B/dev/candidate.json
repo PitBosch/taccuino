@@ -1,0 +1,190 @@
+{
+ "name": "B-dev",
+ "author": "B",
+ "notes": "dev",
+ "cmd": [
+  "infer.py",
+  "--model",
+  "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+  "--mode",
+  "live"
+ ],
+ "model_paths": [
+  "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+  "ov_cache"
+ ],
+ "cache_paths": [
+  "ov_cache"
+ ],
+ "variants": {
+  "twophase": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--mode",
+    "twophase",
+    "--drop",
+    "0.05",
+    "--arenas",
+    "1"
+   ]
+  },
+  "cpu": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--mode",
+    "live",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ]
+  },
+  "tp-cpu": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.local/share/taccuino/models/whisper-large-v3-turbo-int8-ov",
+    "--mode",
+    "twophase",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ]
+  },
+  "i4-tp-gpu": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128",
+    "--mode",
+    "twophase",
+    "--drop",
+    "0.05",
+    "--arenas",
+    "1",
+    "--cache",
+    "ov_cache_i4"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128",
+    "ov_cache_i4"
+   ],
+   "cache_paths": [
+    "ov_cache_i4"
+   ]
+  },
+  "i4-tp-cpu": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128",
+    "--mode",
+    "twophase",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128"
+   ],
+   "cache_paths": []
+  },
+  "i4-live-gpu": {
+   "cmd": [
+    "infer.py",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128",
+    "--mode",
+    "live",
+    "--drop",
+    "0.05",
+    "--arenas",
+    "1",
+    "--cache",
+    "ov_cache_i4"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/A-int4-gs128",
+    "ov_cache_i4"
+   ],
+   "cache_paths": [
+    "ov_cache_i4"
+   ]
+  },
+  "e4d8-tp-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "twophase",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/A-e4-d8"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/A-e4-d8"
+   ],
+   "cache_paths": []
+  },
+  "e4d8-live-cpu": {
+   "cmd": [
+    "infer.py",
+    "--mode",
+    "live",
+    "--enc-device",
+    "CPU",
+    "--dec-device",
+    "CPU",
+    "--drop",
+    "0.02",
+    "--arenas",
+    "1",
+    "--warmup",
+    "--cache",
+    "none",
+    "--model",
+    "~/.cache/taccuino-bench/arena/models/A-e4-d8"
+   ],
+   "model_paths": [
+    "~/.cache/taccuino-bench/arena/models/A-e4-d8"
+   ],
+   "cache_paths": []
+  }
+ }
+}
