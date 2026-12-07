@@ -59,3 +59,20 @@ def total_ram_gb() -> float:
     if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
         return st.ullTotalPhys / 1024 ** 3
     return 0.0
+
+
+def set_priority(role: str) -> None:
+    """role "capture": the daemon, which records; it must never be starved by the transcription, and Windows 11
+    must not put it in efficiency mode (EcoQoS) because it has no window. role "background": live worker, final
+    processing, vocabulary; below normal, so neither the recording nor the call app (Teams) waits for them."""
+    k = ctypes.windll.kernel32
+    try:
+        k.SetPriorityClass(k.GetCurrentProcess(), 0x8000 if role == "capture" else 0x4000)  # ABOVE/BELOW_NORMAL
+        if role == "capture":
+            class THROTTLE(ctypes.Structure):
+                _fields_ = [("Version", ctypes.c_ulong), ("ControlMask", ctypes.c_ulong),
+                            ("StateMask", ctypes.c_ulong)]
+            st = THROTTLE(1, 1, 0)  # EXECUTION_SPEED controlled, not throttled
+            k.SetProcessInformation(k.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))  # ProcessPowerThrottling
+    except (AttributeError, OSError):
+        pass  # older Windows: keep the defaults

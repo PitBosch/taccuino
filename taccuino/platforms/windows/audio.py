@@ -14,6 +14,7 @@ Capture runs at 48 kHz and ffmpeg resamples to 16 kHz with a proper low-pass fil
 from __future__ import annotations
 
 import collections
+import ctypes
 import os
 import subprocess
 import threading
@@ -31,6 +32,28 @@ LATENCY = 0.4                 # the writer stays this far behind real time to ab
 MAX_WAIT = 2.0                # a "live" channel that stalls longer than this is padded anyway
 MAX_LAG = int(1.5 * CAPTURE_SR)  # beyond 1.5 s of backlog on a channel the oldest audio is dropped (clock drift)
 DEVICE_CHECK = 5.0            # seconds between checks of the default devices
+
+
+def _audio_thread() -> int | None:
+    """Registers the calling thread with the Multimedia Class Scheduler ("Audio"): Windows then schedules it ahead
+    of normal work, so a busy CPU (transcription, Teams) does not delay the reads. Returns the handle to revert."""
+    try:
+        task = ctypes.c_ulong(0)
+        f = ctypes.windll.avrt.AvSetMmThreadCharacteristicsW
+        f.restype = ctypes.c_void_p  # a HANDLE: 64 bit
+        return f("Audio", ctypes.byref(task)) or None
+    except (AttributeError, OSError):
+        return None
+
+
+def _end_audio_thread(h: int | None) -> None:
+    if h:
+        try:
+            f = ctypes.windll.avrt.AvRevertMmThreadCharacteristics
+            f.argtypes = [ctypes.c_void_p]
+            f(h)
+        except (AttributeError, OSError):
+            pass
 
 
 def _open_devices(mic: str, system: str):
@@ -79,6 +102,7 @@ class Recorder:
 
     def _capture(self, idx: int, channels: int):
         # Reopens the device when the default changes (headphones plugged in, Teams switching output).
+        mm = _audio_thread()
         try:
             while not self._stop.is_set():
                 self._switch[idx].clear()
@@ -93,6 +117,8 @@ class Recorder:
         except Exception as e:  # noqa: BLE001
             self.error = f"{'microphone' if idx == 0 else 'system'} capture: {e}"
             self._stop.set()
+        finally:
+            _end_audio_thread(mm)
 
     def _push(self, idx: int, x) -> None:
         x = np.asarray(x, dtype=np.float32)
@@ -136,6 +162,7 @@ class Recorder:
 
     def _writer(self):
         self._t0 = time.monotonic()
+        mm = _audio_thread()
         try:
             while not self._stop.is_set():
                 time.sleep(0.05)
@@ -150,6 +177,8 @@ class Recorder:
         except (BrokenPipeError, OSError, ValueError) as e:
             self.error = self.error or f"ffmpeg: {e}"
             self._stop.set()
+        finally:
+            _end_audio_thread(mm)
 
     def start(self) -> None:
         self._devs = list(_open_devices(self.mic, self.system))

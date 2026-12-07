@@ -10,7 +10,7 @@ from taccuino.platforms.linux.detect import users_from_objects  # noqa: E402
 from taccuino.platforms.windows.detect import _app_name, users_from_entries  # noqa: E402
 
 INTERFACE = {"IS_WIN", "NO_WINDOW", "try_lock", "command", "data_dir", "documents_roots", "claude_exe_name",
-             "total_ram_gb", "Recorder", "list_audio_devices", "mic_users", "install_service", "uninstall_service",
+             "total_ram_gb", "set_priority", "Recorder", "list_audio_devices", "mic_users", "install_service", "uninstall_service",
              "ffmpeg_hint", "native_lib_name", "build_hint"}
 
 

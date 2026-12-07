@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import os
 from pathlib import Path
 
 IS_WIN = False
@@ -41,3 +42,13 @@ def total_ram_gb() -> float:
     except (OSError, ValueError):
         pass
     return 0.0
+
+
+def set_priority(role: str) -> None:
+    """role "capture" (daemon): unchanged (raising priority needs privileges; the systemd unit sets Nice=5);
+    role "background" (live worker, processing, vocabulary): 5 steps nicer than the daemon."""
+    if role == "background":
+        try:
+            os.nice(5)
+        except OSError:
+            pass

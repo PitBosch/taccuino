@@ -111,6 +111,10 @@ def main(argv=None):
               "(otherwise accents and notes can get garbled).", file=sys.stderr)
     if a.profile:
         os.environ["TACCUINO_PROFILE"] = a.profile
+    if a.cmd == "daemon":
+        platforms.set_priority("capture")      # the recording must never wait for the transcription
+    elif a.cmd in ("live-worker", "process", "vocabulary"):
+        platforms.set_priority("background")
     s = load_settings()
 
     if a.cmd in (None, "console"):
