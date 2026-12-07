@@ -1,5 +1,7 @@
-"""Parakeet and Whisper on whisper.cpp: building the native library (`taccuino parakeet-build`) and loading it with
-ctypes.
+"""Parakeet and Whisper on whisper.cpp: installing the native library and loading it with ctypes.
+
+`install()` downloads the prebuilt library from the GitHub release that matches these sources (built by
+`.github/workflows/native.yml`, one per OS and SIMD level) and falls back to building it (`taccuino parakeet-build`).
 
 The library is built from the official whisper.cpp sources, at the commit pinned in `native/whisper.cpp.commit`,
 with the patch `native/whisper.cpp-taccuino.patch`, which adds:
@@ -8,22 +10,27 @@ with the patch `native/whisper.cpp-taccuino.patch`, which adds:
   - `taccuino-asr`, a library of plain C functions called from Python: tq_* (Parakeet), tw_* (Whisper),
     tq_version;
   - language restriction and hotword boosting in the Parakeet decoder (the model cannot be told the language).
-Requires git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows). CPU with AVX2/AVX512.
+Building requires git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows). CPU with
+AVX2/AVX512.
 """
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 from . import platforms
 from .config import MODELS_DIR
 
 WHISPER_CPP_URL = "https://github.com/ggml-org/whisper.cpp"
+RELEASES_URL = "https://github.com/PitBosch/taccuino/releases/download"
 NATIVE_SRC = Path(__file__).resolve().parent.parent / "native"
 BUILD_ROOT = MODELS_DIR.parent / "native"
 
@@ -58,8 +65,69 @@ def _replace(new: Path, out: Path) -> None:
               "taccuino install-service) to load the new one", flush=True)
 
 
-def build(jobs: int = 0) -> Path:
-    """Fetches whisper.cpp at the pinned commit, applies the patch and builds the library. Returns its path."""
+def source_id() -> str:
+    """Identifies the library's sources (pinned commit + patch, line endings normalised): the prebuilt library is
+    published in the release `native-<source_id>`, so a checkout only downloads a library built from its own sources."""
+    h = hashlib.sha256()
+    for name in ("whisper.cpp.commit", "whisper.cpp-taccuino.patch"):
+        h.update((NATIVE_SRC / name).read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()[:12]
+
+
+def asset_name(simd: str) -> str:
+    """File name of a prebuilt library in the release, e.g. taccuino-asr-linux-x64-avx2.so."""
+    return f"taccuino-asr-{platforms.native_platform}-{simd}{Path(platforms.native_lib_name).suffix}"
+
+
+def _fetch(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
+
+
+def download() -> str:
+    """Installs the prebuilt library for this OS and CPU. Returns "" on success, otherwise why it was not possible."""
+    simd = platforms.cpu_simd()
+    if not simd:
+        return "no prebuilt library for this CPU (x86-64 with AVX2 needed)"
+    base = f"{RELEASES_URL}/native-{source_id()}"
+    name = asset_name(simd)
+    try:
+        sums = dict(reversed(line.split()) for line in _fetch(f"{base}/SHA256SUMS").decode().splitlines() if line)
+        data = _fetch(f"{base}/{name}")
+    except OSError as e:  # urllib errors are OSErrors: offline, or no release for these sources yet
+        return f"cannot download {name} ({e})"
+    if sums.get(name) != hashlib.sha256(data).hexdigest():
+        return f"{name}: checksum mismatch, not installed"
+    BUILD_ROOT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BUILD_ROOT) as d:
+        new = Path(d) / platforms.native_lib_name
+        new.write_bytes(data)
+        if (problem := lib_status(new)):
+            return f"the downloaded library is {problem}"
+        _replace(new, BUILD_ROOT / platforms.native_lib_name)
+    print(f"[taccuino] native library downloaded ({name})", flush=True)
+    return ""
+
+
+def install() -> Path:
+    """Downloads the prebuilt library or, when that is not possible, builds it."""
+    if not (why := download()):
+        return lib_path()
+    print(f"[taccuino] {why}: building the library instead", flush=True)
+    return build()
+
+
+# portable builds for the releases: no -march=native, no OpenMP (libgomp/vcomp would be one more DLL to ship), C/C++
+# runtime linked statically
+PORTABLE_FLAGS = ["-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_AVX=ON", "-DGGML_AVX2=ON", "-DGGML_FMA=ON",
+                  "-DGGML_F16C=ON", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                  "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -static-libgcc" if not platforms.IS_WIN else ""]
+SIMD_FLAGS = {"avx2": [], "avx512": ["-DGGML_AVX512=ON"]}
+
+
+def build(jobs: int = 0, portable: str = "") -> Path:
+    """Fetches whisper.cpp at the pinned commit, applies the patch and builds the library. Returns its path.
+    `portable` ("avx2" or "avx512") builds for any CPU with that SIMD level instead of this machine's CPU."""
     for exe in ("git", "cmake"):
         if not shutil.which(exe):
             sys.exit(f"{exe} is missing. Install: {platforms.build_hint}")
@@ -72,13 +140,14 @@ def build(jobs: int = 0) -> Path:
         _run("git", "remote", "add", "origin", WHISPER_CPP_URL, cwd=src)
     _run("git", "fetch", "-q", "--depth", "1", "origin", commit, cwd=src)
     _run("git", "checkout", "-q", "-f", commit, cwd=src)
-    _run("git", "clean", "-q", "-fdx", "-e", "build", cwd=src)
+    _run("git", "clean", "-q", "-fdx", "-e", "build*", cwd=src)
     _run("git", "apply", "--whitespace=nowarn", str(patch), cwd=src)
-    bdir = src / "build"
+    bdir = src / (f"build-{portable}" if portable else "build")  # own CMake cache: the flags differ
     # single library: ggml and parakeet linked statically into taccuino-asr; no GPU (the CPU is used)
     _run("cmake", "-S", str(src), "-B", str(bdir), "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
          "-DGGML_VULKAN=OFF", "-DGGML_CUDA=OFF", "-DGGML_CCACHE=OFF", "-DWHISPER_BUILD_TESTS=OFF",
-         "-DWHISPER_BUILD_SERVER=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
+         "-DWHISPER_BUILD_SERVER=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+         *([f for f in PORTABLE_FLAGS + SIMD_FLAGS[portable] if f] if portable else []))
     _run("cmake", "--build", str(bdir), "--config", "Release", "--target", "taccuino-asr",
          "-j", str(jobs or os.cpu_count() or 4))
     found = sorted(bdir.rglob(platforms.native_lib_name), key=lambda p: p.stat().st_mtime)
@@ -97,14 +166,14 @@ def lib_status(path: Path | None = None) -> str:
     """"" if the library is there and up to date, otherwise what to do."""
     p = path or lib_path()
     if not p.exists():
-        return f"not found ({p}): run `taccuino parakeet-build`"
+        return f"not found ({p}): run `taccuino download`"
     try:
         lib = ctypes.CDLL(str(p))
         version = lib.tq_version() if hasattr(lib, "tq_version") else 1
     except OSError as e:
-        return f"cannot be loaded ({e}): run `taccuino parakeet-build`"
+        return f"cannot be loaded ({e}): run `taccuino download`"
     if version < LIB_VERSION:
-        return f"outdated (version {version}, needed {LIB_VERSION}): run `taccuino parakeet-build`"
+        return f"outdated (version {version}, needed {LIB_VERSION}): run `taccuino download`"
     return ""
 
 

@@ -24,8 +24,7 @@ Code: `taccuino/platforms/windows/`.
 ```powershell
 winget install Python.Python.3.12        # or from python.org, with "tcl/tk" (needed by the captions)
 winget install Gyan.FFmpeg               # ffmpeg in the PATH; reopen the terminal afterwards
-winget install Git.Git Kitware.CMake     # to build the Parakeet library
-winget install Microsoft.VisualStudio.2022.BuildTools   # then add the "Desktop development with C++" workload
+winget install Git.Git
 setx PYTHONUTF8 1                        # once: files and notes in UTF-8 (accents!)
 # reopen the terminal, then:
 git clone https://github.com/PitBosch/taccuino; cd taccuino
@@ -37,6 +36,8 @@ py -3.12 -m venv .venv
 ```
 
 To use Whisper on the GPU instead: `.venv\Scripts\taccuino setup --profile xe --download` (no compiler needed).
+The Parakeet library is downloaded prebuilt. To build it yourself (`taccuino parakeet-build`): `winget install
+Kitware.CMake Microsoft.VisualStudio.2022.BuildTools` with the "Desktop development with C++" workload.
 If `taccuino parakeet-build` says the file is in use, Taccuino still has the old library loaded: the new one is
 installed anyway, restart with `taccuino quit` and `taccuino install-service`.
 

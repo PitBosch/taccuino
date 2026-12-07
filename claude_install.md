@@ -26,15 +26,17 @@ python --version        # needs ≥ 3.10 (3.12 recommended)
 ```
 
 - **Windows** → PowerShell. Prerequisites: `winget install Python.Python.3.12`, `winget install Gyan.FFmpeg`,
-  `winget install Git.Git Kitware.CMake`, Visual Studio Build Tools with the "Desktop development with C++" workload,
+  `winget install Git.Git`,
   `setx PYTHONUTF8 1` (then a new shell is needed: in the following calls use `$env:PYTHONUTF8=1`).
-- **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`, `cmake`, `g++`.
+- **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`.
 - In any case an **authenticated Claude Code** is needed (a Claude account; without it there are no notes, only the
   local transcript): `claude -p "hello"` must answer. If it does not, ask the user to log
   in (`! claude` in the prompt) and try again.
 
-Check: `ffmpeg -version`, `ffprobe -version`, `git --version` and `cmake --version` work. Otherwise install them and
-reopen the shell.
+Check: `ffmpeg -version`, `ffprobe -version` and `git --version` work. Otherwise install them and reopen the shell.
+No compiler is needed: the Parakeet library is downloaded prebuilt. Only if `setup` says it has to build it (CPU without
+AVX2, no internet access to GitHub) install cmake and a compiler (Linux: `cmake g++`; Windows: `Kitware.CMake` and
+Visual Studio Build Tools with the "Desktop development with C++" workload).
 
 ## 2. Environment and package
 
@@ -71,8 +73,9 @@ taccuino setup --yes --download --service --output-dir "<folder chosen by the us
 ```
 
 Leave out `--output-dir` if the user accepts the default (`Documents/Taccuino`) and `--service` if they do not want it.
-`setup` configures the `parakeet` profile, **builds the Parakeet library** (git + cmake + compiler, a few minutes) and
-downloads the model; report what it prints to the user.
+`setup` configures the `parakeet` profile and the meeting language (from the system; add `--language it|en` if the
+user wants another), **downloads the Parakeet library** prebuilt for this CPU (if that fails it builds it: git + cmake +
+compiler, a few minutes) and downloads the model; report what it prints to the user.
 
 - If the build fails and cannot be fixed (missing compiler, unsupported CPU), Whisper is the alternative:
   `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu`. The model is then picked from the RAM

@@ -118,12 +118,13 @@ The Italian names of older versions (`/riassumi`, `/nota`, `/esci`, `taccuino ri
 taccuino doctor                    checks the requirements (read-only)
 taccuino setup [--yes] [--model parakeet-q4|turbo-q8-cpu|turbo-int8|turbo-int4|small-int8|small-int4|base-int8]
                [--profile parakeet|whisper-cpu|xe|npu|cpu]
-               [--output-dir DIR] [--download] [--with-diarization] [--service]
+               [--language it|en|…|auto] [--output-dir DIR] [--download] [--with-diarization] [--service]
 taccuino status | start [title] | stop | split [DIR [MM:SS]] | note "text" | list
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
-taccuino parakeet-build            builds the native library: Parakeet and Whisper on CPU (git, cmake, a C++ compiler)
+taccuino download                  downloads the models and, if missing, the native library (prebuilt)
+taccuino parakeet-build [--portable avx2|avx512]   builds the native library from source (git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
 taccuino config [KEY [VALUE]]      shows or changes the settings
 ```
@@ -136,7 +137,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 |---|---|---|
 | `profile` | `parakeet` | `parakeet` (CPU, ~230 MB of RAM; what setup picks), `xe` (Whisper on the Intel GPU, ~1–2 GB), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
-| `language` | `it` | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
+| `language` | `it` (setup proposes the system's) | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
 | `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
 | `exclude_folders` | `[]` | subfolders where Claude never files anything |
@@ -178,13 +179,14 @@ whisper.cpp) compensate for it, both applied to the logits of every frame:
 After changing the patch bump `LIB_VERSION` and run `taccuino parakeet-build` (an older library is refused, with that hint).
 
 ```
-taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
 taccuino config profile parakeet      # the default
-taccuino download                     # ggml q4_0 model, ~340 MB on disk
+taccuino download                     # ggml q4_0 model (~340 MB on disk) and the prebuilt library for this CPU
 ```
 
-Linux: `sudo apt install git cmake g++`. Windows: Git, CMake and Visual Studio Build Tools (C++); the build on
-Windows was run with Visual Studio Build Tools and CMake 4.4 (December 2026). Measured on i5-1145G7, 120 Italian FLEURS sentences and 60 live clips of 1–12 s:
+The prebuilt library comes from the release `native-<source_id>` (a hash of the pinned commit and the patch, so a
+checkout only takes a library built from its own sources), in an AVX2 and an AVX512 build per OS, with a SHA-256
+check. `.github/workflows/native.yml` publishes it when `native/` changes. To build it yourself (`taccuino
+parakeet-build`): Linux `sudo apt install git cmake g++`; Windows Git, CMake and Visual Studio Build Tools (C++). Measured on i5-1145G7, 120 Italian FLEURS sentences and 60 live clips of 1–12 s:
 
 | | WER | mean live latency | RAM (whole process) |
 |---|---|---|---|

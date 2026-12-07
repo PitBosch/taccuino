@@ -1,0 +1,73 @@
+# Builds the native library (Parakeet + Whisper on whisper.cpp) for Linux and Windows, AVX2 and AVX512, and publishes
+# it in the release native-<source_id>: `taccuino download` / `taccuino setup --download` fetch it from there, so users
+# need no compiler. Runs only when the sources of the library change, and only if that release does not exist yet.
+name: native library
+on:
+  push:
+    branches: [master]
+    paths: [native/**, taccuino/native.py, .github/workflows/native.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+      exists: ${{ steps.t.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="native-$(PYTHONPATH=. python3 -c 'from taccuino.native import source_id; print(source_id())')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "exists=true"; else echo "exists=false"; fi >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: tag
+    if: needs.tag.outputs.exists == 'false'
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-2022]  # Ubuntu 22.04: an older glibc, so the .so loads on more distributions
+        simd: [avx2, avx512]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      TACCUINO_HOME: ${{ github.workspace }}/.home
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . --no-deps && pip install numpy  # the build needs no models nor OpenVINO
+      - run: taccuino parakeet-build --portable ${{ matrix.simd }}
+      - shell: bash
+        run: |
+          name=$(python -c "from taccuino.native import asset_name; print(asset_name('${{ matrix.simd }}'))")
+          lib=$(python -c "from taccuino.native import lib_path; print(lib_path())")
+          mkdir dist && cp "$lib" "dist/$name"
+          cp "$TACCUINO_HOME/native/whisper.cpp/LICENSE" dist/LICENSE-whisper.cpp.txt  # MIT: ships with the binaries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lib-${{ matrix.os }}-${{ matrix.simd }}
+          path: dist/*
+
+  release:
+    needs: [tag, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+          gh release create "${{ needs.tag.outputs.tag }}" * --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Native library ${{ needs.tag.outputs.tag }}" --latest=false \
+            --notes "Prebuilt Parakeet/Whisper library for Taccuino (whisper.cpp + native/whisper.cpp-taccuino.patch). Installed by \`taccuino download\`."

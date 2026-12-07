@@ -9,8 +9,33 @@ IS_WIN = False
 NO_WINDOW: dict = {}
 claude_exe_name = "claude"
 ffmpeg_hint = ""
-native_lib_name = "libtaccuino-asr.so"  # Parakeet library built by `taccuino parakeet-build`
+native_lib_name = "libtaccuino-asr.so"  # Parakeet library (downloaded or built)
 build_hint = "sudo apt install git cmake g++"
+native_platform = "linux-x64"  # name of the prebuilt native library in the GitHub releases
+
+
+def cpu_simd() -> str:
+    """"avx512", "avx2" or "" (not x86-64 or too old): which prebuilt native library this CPU can run."""
+    import platform
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        return ""
+    try:
+        flags = next(set(line.split(":", 1)[1].split()) for line in Path("/proc/cpuinfo").read_text().splitlines()
+                     if line.startswith("flags"))
+    except (OSError, StopIteration):
+        return ""
+    if {"avx512f", "avx512bw", "avx512vl", "avx512dq"} <= flags:
+        return "avx512"
+    return "avx2" if {"avx2", "fma", "f16c"} <= flags else ""
+
+
+def system_language() -> str:
+    """Two-letter language of the user's locale ("it", "en"…), "" if unknown."""
+    for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+        code = os.environ.get(var, "")[:2].lower()
+        if code.isalpha() and len(code) == 2:
+            return code
+    return ""
 
 
 def try_lock(f) -> bool:

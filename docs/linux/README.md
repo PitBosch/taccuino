@@ -18,11 +18,11 @@ Code: `taccuino/platforms/linux/`.
 ## Installation
 
 ```bash
-sudo apt install git cmake g++ ffmpeg python3-venv   # git/cmake/g++ build the Parakeet library
+sudo apt install git ffmpeg python3-venv        # (cmake and g++ only to build the Parakeet library yourself)
 git clone https://github.com/PitBosch/taccuino && cd taccuino
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/taccuino doctor                       # what is missing
-.venv/bin/taccuino setup --download --service   # Parakeet: builds the library, downloads the model, systemd service
+.venv/bin/taccuino setup --download --service   # Parakeet: downloads library and model, systemd service
 journalctl --user -u taccuino -f                # log
 ```
 

@@ -1,6 +1,11 @@
 """Native engines (Parakeet and Whisper on whisper.cpp): engine chosen from the model, downloads, library version,
 long audio cut at quiet points."""
+import hashlib
+import os
+import tempfile
 import unittest
+import urllib.error
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -48,10 +53,10 @@ class TestModel(unittest.TestCase):
             "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
             "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_0.bin"])
 
-    def test_missing_library_says_how_to_build_it(self):
+    def test_missing_library_says_how_to_install_it(self):
         from taccuino import native
         from pathlib import Path
-        with self.assertRaisesRegex(RuntimeError, "parakeet-build"):
+        with self.assertRaisesRegex(RuntimeError, "taccuino download"):
             native.load(Path("/does/not/exist/libtaccuino-asr"))
 
     def test_outdated_library_asks_for_a_rebuild(self):
@@ -62,7 +67,7 @@ class TestModel(unittest.TestCase):
             pass
         with mock.patch.object(native.ctypes, "CDLL", return_value=Old()), \
                 mock.patch.object(Path, "exists", return_value=True):
-            self.assertRegex(native.lib_status(Path("lib")), "outdated.*parakeet-build")
+            self.assertRegex(native.lib_status(Path("lib")), "outdated.*taccuino download")
 
 
 class TestSplitQuiet(unittest.TestCase):
@@ -169,3 +174,69 @@ class ReplaceLibraryTest(unittest.TestCase):
             self.assertEqual(aside[0].read_bytes(), b"v2")
             native._replace(new, out)  # next build cleans up the old copy
             self.assertEqual(list(d.glob("taccuino-asr.dll.old*")), [])
+
+
+class TestPrebuiltLibrary(unittest.TestCase):
+    """`install()`: download the release library that matches these sources, otherwise build."""
+
+    def setUp(self):
+        from taccuino import native
+        self.native = native
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        patches = [mock.patch.object(native, "BUILD_ROOT", self.root),
+                   mock.patch.object(native.platforms, "cpu_simd", return_value="avx2"),
+                   mock.patch.dict(os.environ, {"TACCUINO_ASR_LIB": str(self.root / native.platforms.native_lib_name)})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def serve(self, files: dict):
+        def fetch(url):
+            name = url.rsplit("/", 1)[1]
+            if name not in files:
+                raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            return files[name]
+        return mock.patch.object(self.native, "_fetch", side_effect=fetch)
+
+    def release(self, data: bytes, digest: str | None = None):
+        name = self.native.asset_name("avx2")
+        return {name: data, "SHA256SUMS": f"{digest or hashlib.sha256(data).hexdigest()}  {name}\n".encode()}
+
+    def test_source_id_ignores_line_endings(self):
+        n = self.native
+        with tempfile.TemporaryDirectory() as d:
+            for crlf in (False, True):
+                src = Path(d) / str(crlf)
+                src.mkdir()
+                for f in ("whisper.cpp.commit", "whisper.cpp-taccuino.patch"):
+                    text = (n.NATIVE_SRC / f).read_bytes().replace(b"\r\n", b"\n")
+                    (src / f).write_bytes(text.replace(b"\n", b"\r\n") if crlf else text)
+            ids = set()
+            for crlf in (False, True):
+                with mock.patch.object(n, "NATIVE_SRC", Path(d) / str(crlf)):
+                    ids.add(n.source_id())
+        self.assertEqual(ids, {n.source_id()})
+
+    def test_downloads_the_library_for_this_cpu(self):
+        with self.serve(self.release(b"lib")), mock.patch.object(self.native, "lib_status", return_value=""):
+            self.assertEqual(self.native.download(), "")
+        self.assertEqual((self.root / self.native.platforms.native_lib_name).read_bytes(), b"lib")
+
+    def test_wrong_checksum_is_not_installed(self):
+        with self.serve(self.release(b"lib", digest="0" * 64)):
+            self.assertIn("checksum", self.native.download())
+        self.assertFalse((self.root / self.native.platforms.native_lib_name).exists())
+
+    def test_builds_when_there_is_no_release(self):
+        with self.serve({}), mock.patch.object(self.native, "build") as build:
+            self.native.install()
+        build.assert_called_once()
+
+    def test_builds_on_a_cpu_without_avx2(self):
+        with mock.patch.object(self.native.platforms, "cpu_simd", return_value=""), \
+                mock.patch.object(self.native, "_fetch") as fetch, mock.patch.object(self.native, "build") as build:
+            self.native.install()
+        fetch.assert_not_called()
+        build.assert_called_once()

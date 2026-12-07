@@ -45,6 +45,7 @@ class Setup(unittest.TestCase):
                     mock.patch.object(config, "DATA_DIR", Path(d)), mock.patch.object(setup_wizard, "DATA_DIR", Path(d)), \
                     mock.patch.object(setup_wizard, "ov_devices", return_value=["CPU", "GPU"]), \
                     mock.patch.object(setup_wizard.platforms, "total_ram_gb", return_value=kw.pop("ram", 16.0)), \
+                    mock.patch.object(setup_wizard.platforms, "system_language", return_value=kw.pop("syslang", "it")), \
                     mock.patch("taccuino.vocab.find_vault", return_value=None):
                 setup_wizard.setup(yes=True, **kw)
             return json.loads(cfg.read_text()) if cfg.exists() else {}
@@ -64,6 +65,17 @@ class Setup(unittest.TestCase):
     def test_options_win(self):
         out = self.run_setup({"profile": "npu"}, profile="cpu", output_dir="Y")
         self.assertEqual((out["profile"], out["output_dir"]), ("cpu", "Y"))
+
+    def test_first_install_takes_the_system_language(self):
+        self.assertEqual(self.run_setup(None, syslang="en")["language"], "en")
+
+    def test_existing_install_keeps_its_language(self):
+        out = self.run_setup({"profile": "parakeet"}, syslang="en")
+        self.assertNotIn("language", out)  # still the built-in default ("it"), as before this setup
+
+    def test_language_option(self):
+        self.assertIsNone(self.run_setup({"profile": "parakeet"}, language="auto")["language"])
+        self.assertEqual(self.run_setup(None, syslang="en", language="it")["language"], "it")
 
     def test_ends_with_the_consent_reminder(self):
         out = io.StringIO()

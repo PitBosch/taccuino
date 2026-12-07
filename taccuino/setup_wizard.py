@@ -126,7 +126,7 @@ CONSENT_REMINDER = (
 
 
 def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str = "", download: bool = False,
-          service: bool = False, with_diarization: bool = False) -> None:
+          service: bool = False, with_diarization: bool = False, language: str = "") -> None:
     from .vocab import find_vault
     s = load_settings()
     raw = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
@@ -155,6 +155,10 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
         changes["asr_model"] = None if repo == default_for_profile else repo
     if output_dir:
         changes["output_dir"] = output_dir
+    if language:
+        changes["language"] = None if language == "auto" else language
+    elif not raw and (lang := platforms.system_language()) and lang != s.language:
+        changes["language"] = lang  # first install: the language of the system, not the built-in "it"
     vault = find_vault(s)
     if vault and "vault_path" not in raw:
         changes["vault_path"] = str(vault)  # only for the vocabulary; notes go where you say (--output-dir)
@@ -184,9 +188,9 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     if download:
         from .engines import ensure_diarization_models, ensure_whisper
         if is_native(s.asr[0]):
-            from .native import build, lib_status
+            from .native import install, lib_status
             if lib_status():  # missing or older than this version of Taccuino
-                build()
+                install()
         print(ensure_whisper(s.asr[0]))
         if with_diarization:
             print(*ensure_diarization_models(), sep="\n")

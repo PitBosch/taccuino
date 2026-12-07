@@ -12,9 +12,30 @@ IS_WIN = True
 NO_WINDOW: dict = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
 claude_exe_name = "claude.exe"
 ffmpeg_hint = "winget install Gyan.FFmpeg"
-native_lib_name = "taccuino-asr.dll"  # Parakeet library built by `taccuino parakeet-build`
+native_lib_name = "taccuino-asr.dll"  # Parakeet library (downloaded or built)
 build_hint = ("winget install Git.Git Kitware.CMake Microsoft.VisualStudio.2022.BuildTools "
               "(with the \"Desktop development with C++\" workload)")
+native_platform = "windows-x64"  # name of the prebuilt native library in the GitHub releases
+
+
+def cpu_simd() -> str:
+    """"avx512", "avx2" or "" (not x86-64 or too old): which prebuilt native library this CPU can run."""
+    import platform
+    if platform.machine().lower() not in ("x86_64", "amd64"):
+        return ""
+    present = ctypes.windll.kernel32.IsProcessorFeaturePresent
+    if present(41):  # PF_AVX512F_INSTRUCTIONS_AVAILABLE
+        return "avx512"
+    return "avx2" if present(40) else ""  # PF_AVX2_INSTRUCTIONS_AVAILABLE
+
+
+def system_language() -> str:
+    """Two-letter language of the user's locale ("it", "en"…), "" if unknown."""
+    buf = ctypes.create_unicode_buffer(85)
+    if not ctypes.windll.kernel32.GetUserDefaultLocaleName(buf, 85):
+        return ""
+    code = buf.value[:2].lower()
+    return code if code.isalpha() and len(code) == 2 else ""
 
 
 def try_lock(f) -> bool:

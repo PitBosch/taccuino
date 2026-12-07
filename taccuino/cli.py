@@ -22,8 +22,8 @@
   taccuino devices                OpenVINO devices and audio sources
   taccuino doctor                 checks requirements and configuration (read-only)
   taccuino setup [--yes …]        configures profile and model for this machine (see --help)
-  taccuino download               downloads the models (ASR + diarization)
-  taccuino parakeet-build         builds the native library: Parakeet and Whisper on CPU (git + cmake + a compiler)
+  taccuino download               downloads the models (ASR + diarization) and the native library if needed
+  taccuino parakeet-build         builds the native library from source instead (git + cmake + a compiler)
   taccuino config [KEY [VALUE]]   shows/changes the settings
 
 The old Italian command names (riassumi, chiedi, sottotitoli, vocabolario) still work.
@@ -78,13 +78,16 @@ def main(argv=None):
     ap.add_argument("--profile", help="parakeet | xe | whisper-cpu | npu | cpu")
     sub = ap.add_subparsers(dest="cmd")
     for c in ("daemon", "install-service", "uninstall-service", "quit", "status", "stop", "list", "devices",
-              "download", "parakeet-build"):
+              "download"):
         sub.add_parser(c)
+    sub.add_parser("parakeet-build").add_argument("--portable", choices=["avx2", "avx512"], default="",
+                                                  help="build for any CPU with this SIMD level (release builds)")
     sub.add_parser("doctor")
     st = sub.add_parser("setup")
     st.add_argument("--yes", action="store_true", help="apply without asking (required without a terminal)")
     st.add_argument("--profile", default=argparse.SUPPRESS, help="xe | parakeet | whisper-cpu | npu | cpu")
     st.add_argument("--output-dir", default="", help="folder where notes are written")
+    st.add_argument("--language", default="", help="language of the meetings: it, en… or auto (default: the system's)")
     st.add_argument("--model", default="", help="parakeet-q4 | turbo-q8-cpu | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
     st.add_argument("--download", action="store_true", help="download the ASR model")
     st.add_argument("--with-diarization", action="store_true", help="with --download: also download diarization")
@@ -133,7 +136,7 @@ def main(argv=None):
 
     elif a.cmd == "setup":
         from .setup_wizard import setup
-        setup(a.yes, a.output_dir, a.model, a.profile or "", a.download, a.service, a.with_diarization)
+        setup(a.yes, a.output_dir, a.model, a.profile or "", a.download, a.service, a.with_diarization, a.language)
 
     elif a.cmd == "vocabulary":
         from .vocab import VOCAB_PATH, build, terms
@@ -252,13 +255,13 @@ def main(argv=None):
         from .engines import ensure_diarization_models, ensure_whisper
         print(ensure_whisper(s.asr[0])); print(*ensure_diarization_models(), sep="\n")
         from .config import is_native
-        from .native import lib_status
-        if is_native(s.asr[0]) and (problem := lib_status()):
-            print(f"This model also needs the native library, which is {problem}")
+        from .native import install, lib_status
+        if is_native(s.asr[0]) and lib_status():
+            install()
 
     elif a.cmd == "parakeet-build":
         from .native import build
-        build()
+        build(portable=a.portable)
 
     elif a.cmd == "process":
         from .pipeline import process_meeting

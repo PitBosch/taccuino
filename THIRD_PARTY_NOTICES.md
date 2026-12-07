@@ -2,22 +2,23 @@
 
 Taccuino itself is released under the [MIT license](LICENSE). It uses, builds or downloads the third-party software
 and models listed below. **None of them is redistributed in this repository**: the Python packages are installed by
-`pip`, whisper.cpp is fetched and built on the user's machine by `taccuino parakeet-build` / `taccuino setup`, and
-the models are downloaded by the user at setup time (`taccuino setup --download`, `taccuino download`) from the
-sources listed here. Each one stays under its own license; if you redistribute any of them (for example a bundle
+`pip`, and the models are downloaded by the user at setup time (`taccuino setup --download`, `taccuino download`) from the
+sources listed here. The only binaries we distribute are the prebuilt native libraries in the GitHub releases named
+`native-…` (whisper.cpp + ggml + our patch, built by `.github/workflows/native.yml`), with whisper.cpp's license file
+next to them; `taccuino parakeet-build` builds the same library from source instead. Each one stays under its own license; if you redistribute any of them (for example a bundle
 with the models inside), you must follow that license.
 
 Licenses were checked on 2026-11-29 against the primary source (the project's LICENSE file on GitHub, the Hugging
 Face model card, or the package metadata on PyPI, as linked). Licenses can change: check the source before
 redistributing.
 
-## Source code built on the user's machine
+## Source code built into the native library (prebuilt in the releases, or built on the user's machine)
 
 | component | license | source |
 |---|---|---|
 | whisper.cpp (pinned commit in `native/whisper.cpp.commit`), including the bundled ggml library | MIT, "Copyright (c) 2023-2026 The ggml authors" | [github.com/ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE), [github.com/ggml-org/ggml](https://github.com/ggml-org/ggml/blob/master/LICENSE) |
 
-`native/whisper.cpp-parakeet-stream.patch` (including the `examples/taccuino-asr/` library it adds) is a derivative
+`native/whisper.cpp-taccuino.patch` (including the `examples/taccuino-asr/` library it adds) is a derivative
 work of whisper.cpp. It is distributed under the MIT license, and the whisper.cpp copyright notice above applies to
 the parts derived from it.
 

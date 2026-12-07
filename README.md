@@ -4,6 +4,8 @@
 
 <h1 align="center">Taccuino</h1>
 
+<p align="center"><a href="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml"><img src="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml/badge.svg" alt="tests"></a></p>
+
 An **always-on** meeting recorder, inspired by Granola, with **no bots** joining the call.
 It runs on **Windows** and **Linux** and transcribes locally with one of two engines:
 - **Parakeet** on the CPU (whisper.cpp), the default: about 230 MB of RAM, faster than Whisper on the GPU, and on
@@ -40,7 +42,7 @@ Haiku writes the notes in the language spoken in the meeting; the program itself
 | ffmpeg | `ffmpeg` and `ffprobe` in the PATH (external program, not bundled) |
 | CPU (Parakeet, the default) | x86-64 with AVX2 (AVX512 is faster) |
 | RAM and disk | Parakeet: ~230 MB of RAM live (peak ~370 MB on the final note), ~340 MB on disk. Whisper turbo int8: ~1–2 GB of RAM, ~830 MB on disk |
-| to build the Parakeet library | git, cmake and a C++ compiler: g++ on Linux; on Windows Visual Studio Build Tools with the "Desktop development with C++" workload |
+| compiler | **not needed**: the Parakeet library is downloaded prebuilt. Only if that is not possible (no AVX2, offline) `setup` builds it, and then it needs git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows) |
 | optional, for Whisper | Intel GPU drivers (profile `xe`) or the Intel NPU driver (profile `npu`) |
 
 Figures measured on an i5-1145G7, see [docs/reference.md](docs/reference.md#models). The installation guides for
@@ -60,12 +62,13 @@ Figures measured on an i5-1145G7, see [docs/reference.md](docs/reference.md#mode
 
 ```bash
 pip install -e .          # in a venv, from the repo folder
-taccuino doctor           # checks requirements: compiler, RAM, ffmpeg, Claude Code, model, audio
-taccuino setup --download --service   # configures Parakeet, builds its library, downloads the model, installs the service
+taccuino doctor           # checks requirements: ffmpeg, Claude Code, RAM, model, audio
+taccuino setup --download --service   # configures Parakeet, downloads library and model, installs the service
 taccuino                  # console on the meeting in progress (or the last one)
 ```
 
-`setup` builds the Parakeet library from whisper.cpp with our patch: it needs git, cmake and a C++ compiler.
+`setup` takes the meeting language from the system (`--language it|en|…` to change it) and downloads the Parakeet
+library prebuilt for your CPU from this repo's releases (built by GitHub Actions from whisper.cpp + our patch).
 To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`. Whisper on the CPU with the
 encoder read from the SSD (accurate but slow): `taccuino setup --profile whisper-cpu --download`.
 The measured comparison of the two engines is in [docs/reference.md](docs/reference.md#parakeet-profile-parakeet).
@@ -113,7 +116,8 @@ docs/
   windows/README.md       installation, requirements and limits on Windows
   linux/README.md         installation, requirements and limits on Linux
   reference.md            commands, settings, vocabularies, model choice, performance
-tests/                    python -m unittest discover -s tests
+tests/                    python -m unittest discover -s tests (run by GitHub Actions on Linux and Windows)
+.github/workflows/        tests, and the prebuilt native library published in the releases
 scripts/bench_asr.py      benchmark of the transcription models
 claude_install.md         installation procedure for Claude Code
 CLAUDE.md                 guide to the code for whoever (or whatever) changes it

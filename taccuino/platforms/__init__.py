@@ -14,6 +14,8 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   install_service() / uninstall_service()  start-at-login service (systemd user unit / Task Scheduler)
   ffmpeg_hint                          how to install ffmpeg
   native_lib_name, build_hint          Parakeet library file name and how to install git/cmake/a compiler
+  native_platform, cpu_simd()          name of the prebuilt library for this OS and the SIMD level the CPU runs
+  system_language()                    two-letter language of the user's locale (proposed by `taccuino setup`)
 
 Adding an operating system only takes a new folder with this interface.
 """
