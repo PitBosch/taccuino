@@ -71,9 +71,8 @@ taccuino setup --yes --download --service --output-dir "<folder chosen by the us
 ```
 
 Leave out `--output-dir` if the user accepts the default (`Documents/Taccuino`) and `--service` if they do not want it.
-`setup` picks the profile: `xe` (Whisper on the Intel GPU) when OpenVINO sees a GPU, otherwise `parakeet` (and then it
-**builds the Parakeet library**: git + cmake + compiler, a few minutes); it downloads the model. Report what it prints
-to the user.
+`setup` configures the `parakeet` profile, **builds the Parakeet library** (git + cmake + compiler, a few minutes) and
+downloads the model; report what it prints to the user.
 
 - If the build fails and cannot be fixed (missing compiler, unsupported CPU), Whisper is the alternative:
   `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu`. The model is then picked from the RAM
@@ -102,7 +101,8 @@ Write: detected system and hardware, chosen profile/model and why, where notes a
 - **Windows**: `taccuino` not recognised in PowerShell → use the full path of `.venv\Scripts\taccuino.exe` or
   add the function to the profile (see `docs/windows/README.md`; PowerShell 5.1 and 7 have different profiles).
   `schtasks` denied without administrator → there is already an automatic fallback. Broken accents → `PYTHONUTF8`.
-  The Parakeet build on Windows has never been run: if it fails, report the exact error and fall back to Whisper.
+  `parakeet-build` says the file is in use → a Taccuino process has the old library loaded: the new one is installed
+  anyway, restart Taccuino (`taccuino quit`, then `taccuino install-service`).
 - **No system audio** (only the microphone in the note): Teams/Meet uses a device other than the default;
   see `taccuino devices` and `taccuino config system_source`.
 - **High RAM**: only one model at a time is in memory; Parakeet ~230 MB, Whisper `turbo-int8` ~1–2 GB.

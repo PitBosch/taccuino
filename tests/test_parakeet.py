@@ -107,12 +107,6 @@ class TestLanguagesAndVocabulary(unittest.TestCase):
         self.assertEqual(lib.tq_set_hotwords.call_args.args[2], 0.0)
         self.assertEqual(asr.vocabulary, "")
 
-    def test_old_library_without_hotwords_does_not_break(self):
-        import types
-        asr = self._asr(types.SimpleNamespace())  # a library built before hotwords existed
-        asr.vocabulary = "Salesorg"
-        self.assertEqual(asr.vocabulary, "Salesorg")
-
 
 class TestNativeDecoder(unittest.TestCase):
     """With the real library and model (skipped where they are not installed)."""
@@ -121,11 +115,9 @@ class TestNativeDecoder(unittest.TestCase):
         from taccuino import native
         from taccuino.config import ASR_MODELS, model_path
         model = model_path(ASR_MODELS["parakeet-q4"]) / "model.bin"
-        if not native.lib_path().exists() or not model.exists():
-            self.skipTest("Parakeet library or model not installed")
+        if native.lib_status() or not model.exists():
+            self.skipTest("Parakeet library (up to date) or model not installed")
         self.lib = native.load()
-        if not hasattr(self.lib, "tq_set_languages"):
-            self.skipTest("old Parakeet library: run `taccuino parakeet-build`")
         self.h = self.lib.tq_open(str(model).encode(), 2, 1)
         self.assertTrue(self.h)
 

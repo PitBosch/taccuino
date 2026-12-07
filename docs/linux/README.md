@@ -2,8 +2,8 @@
 
 > **Status**: the Linux code is the one of Taccuino's first version (developed and used on Linux with Intel Iris Xe),
 > moved to `taccuino/platforms/linux/` without changing its behaviour. The automated tests cover the interface and
-> microphone detection, not audio capture or systemd. Parakeet (build, streaming, daemon) has been run on Linux; a
-> real call with Parakeet has not been tried yet. If something does not work, report it.
+> microphone detection, not audio capture or systemd. Parakeet (build, streaming, daemon, live transcript) has been
+> run on Linux; real calls with Parakeet were tested on Windows. If something does not work, report it.
 
 ## How it works here
 
@@ -22,7 +22,7 @@ sudo apt install git cmake g++ ffmpeg python3-venv   # git/cmake/g++ build the P
 git clone https://github.com/PitBosch/taccuino && cd taccuino
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/taccuino doctor                       # what is missing
-.venv/bin/taccuino setup --download --service   # Whisper on the Intel GPU (Parakeet without a GPU), model, systemd service
+.venv/bin/taccuino setup --download --service   # Parakeet: builds the library, downloads the model, systemd service
 journalctl --user -u taccuino -f                # log
 ```
 

@@ -134,7 +134,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 | key | default | notes |
 |---|---|---|
-| `profile` | `xe` | `xe` (Whisper on the Intel GPU; what setup picks with a GPU), `parakeet` (CPU, very little RAM; picked without a GPU), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
+| `profile` | `parakeet` | `parakeet` (CPU, ~230 MB of RAM; what setup picks), `xe` (Whisper on the Intel GPU, ~1–2 GB), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
 | `language` | `it` | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
@@ -175,11 +175,11 @@ whisper.cpp) compensate for it, both applied to the logits of every frame:
   invented words from the vocabulary ("Dynami", "COM."). A term is only reached if the model already hears something
   close: "UPN" written as "UP" was not recovered.
 
-After changing the patch run `taccuino parakeet-build` (an old library works, without these two features).
+After changing the patch bump `LIB_VERSION` and run `taccuino parakeet-build` (an older library is refused, with that hint).
 
 ```
 taccuino parakeet-build               # once: fetches whisper.cpp, applies the patch, builds (setup --download does it too)
-taccuino config profile parakeet      # the default only without an Intel GPU
+taccuino config profile parakeet      # the default
 taccuino download                     # ggml q4_0 model, ~340 MB on disk
 ```
 
@@ -192,6 +192,12 @@ Windows was run with Visual Studio Build Tools and CMake 4.4 (December 2026). Me
 | **Parakeet q4 streaming, CPU** | 3.72% | 0.51 s | ~230 MB live, peak ~370 MB on the final note |
 
 Long audio: 5 min in 21 s (turns longer than 30 s are cut at the quietest point).
+
+On real calls (Teams, Windows, December 2026; 31 min of Italian clips against an offline reference transcript)
+Parakeet and `xe` are close on clean recordings (median WER 11.9% vs 10.6%) and in a blind comparison (Parakeet preferred 5 times, Whisper 4, 3 ties). Parakeet's live latency is lower (1.6 s vs 2.3 s) and it
+does not use the GPU, which Teams uses. An earlier verdict that Parakeet was much worse came from a Windows capture
+bug that punched ~50 ms holes into the call channel (fixed): on those choppy recordings Parakeet's WER doubled while
+Whisper's barely moved.
 
 ### Whisper on the CPU with weights from disk (profile `whisper-cpu`)
 

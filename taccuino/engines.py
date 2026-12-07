@@ -207,11 +207,7 @@ class ParakeetASR:
         if not self.h:
             raise RuntimeError(f"Parakeet: cannot load {self.path}")
         self.languages = parakeet_languages(language) if languages is None else languages
-        if hasattr(self.lib, "tq_set_languages"):
-            self.lib.tq_set_languages(self.h, self.languages.encode())
-        elif not quiet:
-            print("[taccuino] the Parakeet library is old (no language restriction or hotwords): "
-                  "run `taccuino parakeet-build`", flush=True)
+        self.lib.tq_set_languages(self.h, self.languages.encode())
         self.vocabulary = vocabulary
         if not quiet:
             print(f"[taccuino] {repo_id.split('/')[-1]} on CPU ready in {time.time() - t:.1f}s", flush=True)
@@ -224,7 +220,7 @@ class ParakeetASR:
     def vocabulary(self, text: str) -> None:
         """Also called by the live transcript when the meeting's folder (and so its vocabulary) becomes known."""
         self._vocabulary = text or ""
-        if getattr(self, "h", None) and hasattr(self.lib, "tq_set_hotwords"):
+        if getattr(self, "h", None):
             words = "\n".join(hotwords(self._vocabulary))
             self.lib.tq_set_hotwords(self.h, words.encode("utf-8"), HOTWORD_BOOST if words else 0.0)
 

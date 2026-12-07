@@ -75,7 +75,7 @@ def _send(cmd: str):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taccuino", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--profile", help="xe | parakeet | whisper-cpu | npu | cpu")
+    ap.add_argument("--profile", help="parakeet | xe | whisper-cpu | npu | cpu")
     sub = ap.add_subparsers(dest="cmd")
     for c in ("daemon", "install-service", "uninstall-service", "quit", "status", "stop", "list", "devices",
               "download", "parakeet-build"):

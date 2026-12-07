@@ -1,9 +1,8 @@
 """Settings and paths.
 
 ASR profiles:
-  - "xe"         : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU (default; setup picks it when there is a GPU)
-  - "parakeet"   : Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM; machines
-                   without an Intel GPU)
+  - "parakeet"   : Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM; the default)
+  - "xe"         : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU (~1-2 GB of RAM; the alternative)
   - "whisper-cpu": Whisper large-v3-turbo on whisper.cpp, CPU, encoder weights streamed from disk (~500 MB of RAM);
                    accurate but slow on a laptop CPU (17-60 s per 30 s window measured on an i5-1145G7)
   - "npu"     : Whisper on an Intel Core Ultra NPU: transcription does not use the GPU
@@ -64,7 +63,7 @@ def _default_output_dir() -> str:
 
 @dataclass
 class Settings:
-    profile: str = "xe"
+    profile: str = "parakeet"
     # None = automatic detection; "it" / "en" to force the language
     language: str | None = "it"
     mic_source: str = "default"

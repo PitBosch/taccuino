@@ -33,20 +33,19 @@ def ov_devices() -> list[str]:
         return []
 
 
-def recommend(ram_gb: float, devices: list[str]) -> tuple[str, str, str]:
-    """(profile, model key, reason). With an Intel GPU: Whisper on the GPU (`xe`), the most accurate; Parakeet
-    only on machines without one (on real calls its transcript was judged much worse than Whisper's).
+def recommend(ram_gb: float) -> tuple[str, str, str]:
+    """(profile, model key, reason). Parakeet is the default on every machine: ~230 MB of RAM, faster than Whisper on
+    the GPU, and on real calls (Windows, after the capture fix) its transcript is as good. It also leaves the GPU to
+    the call app (Teams uses it).
 
-    The NPU is never picked automatically: it is unstable in long calls (ZE_RESULT_ERROR_DEVICE_LOST seen twice on a
-    Core Ultra 7 155H, cause not confirmed)."""
-    if any(d.startswith("GPU") for d in devices):
-        return recommend_whisper(ram_gb, devices)
+    `recommend_whisper` is the choice for `--profile xe|cpu`. The NPU is never picked automatically: it is unstable
+    in long calls (ZE_RESULT_ERROR_DEVICE_LOST seen twice on a Core Ultra 7 155H, cause not confirmed)."""
     return ("parakeet", "parakeet-q4",
-            f"no Intel GPU found: Parakeet on the CPU, ~230 MB of RAM ({ram_gb:.0f} GB of RAM on this machine)")
+            f"Parakeet on the CPU: ~230 MB of RAM ({ram_gb:.0f} GB of RAM on this machine)")
 
 
 def recommend_whisper(ram_gb: float, devices: list[str]) -> tuple[str, str, str]:
-    """(profile, model key, reason) for Whisper (also `--profile xe|cpu`)."""
+    """(profile, model key, reason) when Whisper is asked for (`--profile xe|cpu`)."""
     if not any(d.startswith("GPU") for d in devices):
         return "cpu", "small-int8", "no Intel GPU found: the CPU with a small model"
     if ram_gb >= RAM_FOR_TURBO_INT8:
@@ -132,7 +131,7 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     s = load_settings()
     raw = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
     devs, ram = ov_devices(), platforms.total_ram_gb()
-    rec_profile, rec_model, why = recommend(ram, devs)
+    rec_profile, rec_model, why = recommend(ram)
     if profile and profile != "parakeet" and not model:  # Whisper asked for: pick the model for this machine
         if profile in ("xe", "cpu"):
             _, rec_model, why = recommend_whisper(ram, devs)

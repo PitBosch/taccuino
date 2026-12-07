@@ -1,9 +1,9 @@
 # Taccuino on Windows
 
-Tested with Whisper on Windows 11 with an Intel Core Ultra 7 155H (Arc iGPU + NPU), 15.5 GB of RAM: service at login,
-microphone + system audio capture, live transcription on the GPU, notes and titles with Haiku, folder choice.
-`setup` picks Whisper on the GPU (`xe`) here. Parakeet (`--profile parakeet`) was tried: lower RAM but a clearly worse
-transcript on real calls.
+Tested on Windows 11 with an Intel Core Ultra 7 155H (Arc iGPU + NPU), 15.5 GB of RAM: service at login, microphone +
+system audio capture, live transcription with Parakeet on the CPU (the default) and with Whisper on the GPU (`xe`),
+notes and titles with Haiku, folder choice. On real Teams calls Parakeet is as good as Whisper, faster, uses ~230 MB
+of RAM and leaves the GPU to Teams.
 
 ## How it works here
 
@@ -24,19 +24,21 @@ Code: `taccuino/platforms/windows/`.
 ```powershell
 winget install Python.Python.3.12        # or from python.org, with "tcl/tk" (needed by the captions)
 winget install Gyan.FFmpeg               # ffmpeg in the PATH; reopen the terminal afterwards
-winget install Git.Git                   # (Parakeet only, not needed with a GPU: Kitware.CMake + VS Build Tools C++)
+winget install Git.Git Kitware.CMake     # to build the Parakeet library
+winget install Microsoft.VisualStudio.2022.BuildTools   # then add the "Desktop development with C++" workload
 setx PYTHONUTF8 1                        # once: files and notes in UTF-8 (accents!)
 # reopen the terminal, then:
 git clone https://github.com/PitBosch/taccuino; cd taccuino
 py -3.12 -m venv .venv
 .venv\Scripts\pip install -e .
-.venv\Scripts\taccuino doctor            # all ✓ except model and daemon (fixed by the next step)
+.venv\Scripts\taccuino doctor            # all ✓ except model, library and daemon (fixed by the next step)
 .venv\Scripts\taccuino setup --download --service
 .venv\Scripts\taccuino status
 ```
 
-With an Intel GPU `setup` picks Whisper on the GPU (`xe`); `--profile parakeet` needs CMake and the Visual Studio
-Build Tools with "Desktop development with C++".
+To use Whisper on the GPU instead: `.venv\Scripts\taccuino setup --profile xe --download` (no compiler needed).
+If `taccuino parakeet-build` says the file is in use, Taccuino still has the old library loaded: the new one is
+installed anyway, restart with `taccuino quit` and `taccuino install-service`.
 
 Requirements: see [Requirements](../../README.md#requirements) (in short: a logged-in Claude Code, `claude -p "hello"`
 must answer; for Whisper, up-to-date Intel graphics drivers for the GPU and the Intel NPU driver for the NPU).
@@ -60,9 +62,9 @@ function taccuino { $env:PYTHONUTF8 = 1; & "C:\path\to\the\repo\.venv\Scripts\ta
 - **NPU**: with the `npu` profile we saw `ZE_RESULT_ERROR_DEVICE_LOST` twice during Teams calls (cause not
   confirmed). On a device error Whisper reloads on the same device and retries (twice). `taccuino setup` never picks
   the NPU by itself.
-- **RAM**: with Whisper large-v3-turbo int8 loaded the live worker process takes about 1-2 GB. On tighter machines
-  `taccuino setup --profile xe` proposes `turbo-int4` or `small-int8` (heuristic thresholds, not measured: try with
-  `scripts/bench_asr.py`). Parakeet: ~230 MB measured on Linux. Only one model is in RAM at a time.
+- **RAM**: Parakeet ~230 MB. With Whisper large-v3-turbo int8 loaded the live worker process takes about 1-2 GB; on
+  tighter machines `taccuino setup --profile xe` proposes `turbo-int4` or `small-int8` (heuristic thresholds, not
+  measured: try with `scripts/bench_asr.py`). Only one model is in RAM at a time.
 - **Teams with a device other than the Windows default**: the system audio is not recorded. Align Teams' device or
   set `system_source`.
 - **PowerShell 5.1 and 7** have separate profiles. `schtasks /SC ONLOGON` needs administrator rights (there is the fallback).

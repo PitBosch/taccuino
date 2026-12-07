@@ -119,12 +119,10 @@ def load(path: Path | None = None) -> ctypes.CDLL:
     lib.tq_transcribe.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int]
     lib.tq_close.restype = None
     lib.tq_close.argtypes = [ctypes.c_void_p]
-    # language restriction and hotwords: absent in libraries built before they existed (taccuino parakeet-build)
-    if hasattr(lib, "tq_set_languages"):
-        lib.tq_set_languages.restype = ctypes.c_int
-        lib.tq_set_languages.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-        lib.tq_set_hotwords.restype = ctypes.c_int
-        lib.tq_set_hotwords.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
+    lib.tq_set_languages.restype = ctypes.c_int
+    lib.tq_set_languages.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    lib.tq_set_hotwords.restype = ctypes.c_int
+    lib.tq_set_hotwords.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_float]
     lib.tw_open.restype = ctypes.c_void_p
     lib.tw_open.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
     lib.tw_transcribe.restype = ctypes.c_char_p
