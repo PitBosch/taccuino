@@ -51,6 +51,10 @@ jobs:
           lib=$(python -c "from taccuino.native import lib_path; print(lib_path())")
           mkdir dist && cp "$lib" "dist/$name"
           cp "$TACCUINO_HOME/native/whisper.cpp/LICENSE" dist/LICENSE-whisper.cpp.txt  # MIT: ships with the binaries
+          # it must load on a clean machine: no C++ runtime or OpenMP DLL/so outside the OS
+          if grep -a -i -q -E "msvcp140|vcruntime140|vcomp|libstdc\+\+\.so|libgomp" "dist/$name"; then
+            echo "::error::$name depends on a runtime that is not part of the OS"; exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: lib-${{ matrix.os }}-${{ matrix.simd }}

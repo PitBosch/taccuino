@@ -67,8 +67,9 @@ def _replace(new: Path, out: Path) -> None:
 
 def source_id() -> str:
     """Identifies the library's sources (pinned commit + patch, line endings normalised): the prebuilt library is
-    published in the release `native-<source_id>`, so a checkout only downloads a library built from its own sources."""
-    h = hashlib.sha256()
+    published in the release `native-<source_id>`, so a checkout only downloads a library built from its own sources.
+    The portable build flags are part of it, so changing them publishes a new release."""
+    h = hashlib.sha256(repr((PORTABLE_FLAGS, PORTABLE_OS_FLAGS, SIMD_FLAGS)).encode())  # new flags, new release
     for name in ("whisper.cpp.commit", "whisper.cpp-taccuino.patch"):
         h.update((NATIVE_SRC / name).read_bytes().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:12]
@@ -120,8 +121,9 @@ def install() -> Path:
 # portable builds for the releases: no -march=native, no OpenMP (libgomp/vcomp would be one more DLL to ship), C/C++
 # runtime linked statically
 PORTABLE_FLAGS = ["-DGGML_NATIVE=OFF", "-DGGML_OPENMP=OFF", "-DGGML_AVX=ON", "-DGGML_AVX2=ON", "-DGGML_FMA=ON",
-                  "-DGGML_F16C=ON", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
-                  "-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -static-libgcc" if not platforms.IS_WIN else ""]
+                  "-DGGML_F16C=ON"]
+PORTABLE_OS_FLAGS = {"win": ["-DCMAKE_POLICY_DEFAULT_CMP0091=NEW", "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"],
+                     "linux": ["-DCMAKE_SHARED_LINKER_FLAGS=-static-libstdc++ -static-libgcc"]}
 SIMD_FLAGS = {"avx2": [], "avx512": ["-DGGML_AVX512=ON"]}
 
 
@@ -147,7 +149,8 @@ def build(jobs: int = 0, portable: str = "") -> Path:
     _run("cmake", "-S", str(src), "-B", str(bdir), "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF",
          "-DGGML_VULKAN=OFF", "-DGGML_CUDA=OFF", "-DGGML_CCACHE=OFF", "-DWHISPER_BUILD_TESTS=OFF",
          "-DWHISPER_BUILD_SERVER=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
-         *([f for f in PORTABLE_FLAGS + SIMD_FLAGS[portable] if f] if portable else []))
+         *(PORTABLE_FLAGS + PORTABLE_OS_FLAGS["win" if platforms.IS_WIN else "linux"] + SIMD_FLAGS[portable]
+           if portable else []))
     _run("cmake", "--build", str(bdir), "--config", "Release", "--target", "taccuino-asr",
          "-j", str(jobs or os.cpu_count() or 4))
     found = sorted(bdir.rglob(platforms.native_lib_name), key=lambda p: p.stat().st_mtime)
