@@ -18,7 +18,7 @@ jobs:
       tag: ${{ steps.t.outputs.tag }}
       exists: ${{ steps.t.outputs.exists }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - id: t
         env:
           GH_TOKEN: ${{ github.token }}
@@ -39,8 +39,8 @@ jobs:
       PYTHONUTF8: "1"
       TACCUINO_HOME: ${{ github.workspace }}/.home
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install -e . --no-deps && pip install numpy  # the build needs no models nor OpenVINO
