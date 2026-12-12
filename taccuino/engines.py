@@ -94,6 +94,8 @@ class ASR:
 
     def __init__(self, repo_id: str, device: str, language: str | None = None, vocabulary: str = "",
                  quiet: bool = False):
+        from .config import require_whisper
+        require_whisper(f"The model {repo_id.split('/')[-1]}")
         import openvino_genai as ov_genai
         t = time.time()
         self.path = ensure_whisper(repo_id)

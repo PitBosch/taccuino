@@ -240,6 +240,8 @@ def main(argv=None):
         print("\n".join(rows) or "no meetings")
 
     elif a.cmd == "devices":
+        from .config import require_whisper
+        require_whisper("Listing OpenVINO devices")
         import openvino as ov
         core = ov.Core()
         for d in core.available_devices:

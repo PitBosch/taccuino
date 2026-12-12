@@ -44,6 +44,7 @@ class Setup(unittest.TestCase):
             with mock.patch.object(config, "CONFIG_PATH", cfg), mock.patch.object(setup_wizard, "CONFIG_PATH", cfg), \
                     mock.patch.object(config, "DATA_DIR", Path(d)), mock.patch.object(setup_wizard, "DATA_DIR", Path(d)), \
                     mock.patch.object(setup_wizard, "ov_devices", return_value=["CPU", "GPU"]), \
+                    mock.patch.object(config, "whisper_available", return_value=kw.pop("whisper", True)), \
                     mock.patch.object(setup_wizard.platforms, "total_ram_gb", return_value=kw.pop("ram", 16.0)), \
                     mock.patch.object(setup_wizard.platforms, "system_language", return_value=kw.pop("syslang", "it")), \
                     mock.patch("taccuino.vocab.find_vault", return_value=None):
@@ -57,6 +58,16 @@ class Setup(unittest.TestCase):
     def test_whisper_profile_with_low_ram_picks_int4(self):
         out = self.run_setup(None, ram=9.0, profile="xe")
         self.assertEqual((out["profile"], out["asr_model"]), ("xe", ASR_MODELS["turbo-int4"]))
+
+    def test_whisper_profile_without_the_extra_says_how_to_install_it(self):
+        for kw in ({"profile": "xe"}, {"profile": "cpu"}, {"profile": "npu"}, {"model": "small-int8"}):
+            with self.assertRaises(SystemExit) as cm:
+                self.run_setup(None, whisper=False, **kw)
+            self.assertIn("whisper extra", str(cm.exception))
+
+    def test_parakeet_setup_needs_no_whisper_extra(self):
+        out = self.run_setup(None, whisper=False)
+        self.assertEqual(out["profile"], "parakeet")
 
     def test_does_not_overwrite_what_is_set(self):
         out = self.run_setup({"profile": "npu", "output_dir": "X"}, ram=4.0)

@@ -16,8 +16,7 @@ from pathlib import Path
 
 from . import platforms
 from .config import (ASR_MODELS, ASR_PROFILES, CONFIG_PATH, DATA_DIR, is_native, is_whisper_cpp, load_settings,
-                     model_path,
-                     save_settings)
+                     model_path, require_whisper, save_settings, whisper_available, whisper_install_hint)
 
 # Heuristic thresholds for Whisper, NOT measured: the only measured figure is turbo-int8 ≈ 1-2 GB of resident RAM.
 # Check with `python scripts/bench_asr.py` before trusting a smaller model.
@@ -81,8 +80,12 @@ def doctor() -> int:
     model, device = s.asr
     devs = ov_devices()
     # OpenVINO is required only by Whisper; with Parakeet it is just informative
-    line(bool(devs) or (None if is_native(model) else False), "OpenVINO",
-         ", ".join(devs) or "cannot be imported (pip install -e .)")
+    if devs:
+        line(True, "OpenVINO", ", ".join(devs))
+    else:
+        line(None if is_native(model) else False, "OpenVINO (optional, only for Whisper on Intel GPU/NPU)",
+             "installed, no device found" if whisper_available() else
+             f"not installed: install the whisper extra: {whisper_install_hint()}")
     ram = platforms.total_ram_gb()
     line(ram > 0 or None, "RAM", f"{ram:.1f} GB")
     for exe in ("ffmpeg", "ffprobe"):
@@ -145,6 +148,9 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
         sys.exit(f"Unknown model {model!r}. Available: {', '.join(ASR_MODELS)}")
     if new_profile and new_profile not in ASR_PROFILES:
         sys.exit(f"Unknown profile {new_profile!r}. Available: {', '.join(ASR_PROFILES)}")
+    asked = ASR_MODELS.get(model) if model else ASR_PROFILES.get(profile, ("",))[0] if profile else ""
+    if asked and not is_native(asked):  # an OpenVINO model was asked for explicitly
+        require_whisper(f"The {profile or model} profile/model")
 
     changes: dict = {}
     if new_profile:

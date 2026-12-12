@@ -6,13 +6,16 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
-  "openvino-genai==2026.4.1.0",
   "huggingface_hub>=0.25",
   "sherpa-onnx==2.0.3",
   "numpy",
   "prompt_toolkit>=3.0",
   "soundcard>=0.4.3; sys_platform == 'win32'",
 ]
+
+[project.optional-dependencies]
+# Whisper on Intel GPU/NPU/CPU through OpenVINO (several hundred MB); the default Parakeet engine does not need it
+whisper = ["openvino-genai==2026.4.1.0"]
 
 [project.scripts]
 taccuino = "taccuino.cli:main"
