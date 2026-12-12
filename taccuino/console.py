@@ -7,6 +7,7 @@
   jira           Jira proposals · jira ok N | jira ok all · jira no N
   start [title]  start a manual recording · stop  stop it
   live           show/hide the transcribed lines as they arrive
+  pause [30m|2h|until-tomorrow] · resume · skip   (skip = this call is not recorded, deleted)
   s              status · h  help · q  quit
   any other sentence → question to the LLM about the meeting (in progress or the last one); if you say who a voice
                  is ("Call A is Marco", "from 12:30 on Call A is Marco") the labels are fixed
@@ -53,7 +54,7 @@ STATUS_CMDS = ("s", "status", "stato")
 HELP_CMDS = ("h", "help", "?", "aiuto")
 QUIT_CMDS = ("q", "quit", "exit", "esci")
 SLASH_ALIASES = {*RECAP_CMDS, *TRANSCRIPT_CMDS, *NOTE_CMDS, *STATUS_CMDS, *HELP_CMDS, *QUIT_CMDS,
-                 "start", "stop", "split", "live", "jira"}
+                 "start", "stop", "split", "live", "jira", "pause", "resume", "skip"}
 
 
 class Console:
@@ -327,6 +328,15 @@ class Console:
             _send(f"start {arg}".strip()); self.info("● recording started")
         elif v == "stop":
             _send("stop"); self.info("■ recording stopped: full transcript and notes in a few minutes")
+        elif v in ("pause", "resume", "skip"):
+            from .cli import main
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    main([v, *([arg] if arg.strip() else [])])
+            except SystemExit as e:
+                buf.write(str(e.code))
+            self.info(buf.getvalue().rstrip())
         elif v == "split":
             _send(f"split {arg}".strip()); self.info("✂ recording split: the new meeting starts now")
         elif v == "live":

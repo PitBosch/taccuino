@@ -19,9 +19,11 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
+from . import pause
 from .audio import Recorder
+from . import platforms
 from .compat import IS_WIN, NO_WINDOW
-from .config import CONTROL_PATH, MEETINGS_DIR, STATE_PATH, load_settings
+from .config import CONTROL_PATH, MEETINGS_DIR, PAUSE_PATH, STATE_PATH, load_settings
 from .detect import mic_users
 from .pipeline import cleanup_audio
 
@@ -62,6 +64,10 @@ class Daemon:
         self.free_since: float | None = None
         self.running = True
         self.vocab_check, self.vocab_proc = 0.0, None
+        self.paused, self.pause_until = pause.load(PAUSE_PATH)  # survives a restart of the daemon
+        self.skipping = False  # ignore the current mic session (`taccuino skip`) until the microphone is free
+        self.tray: subprocess.Popen | None = None
+        self.tray_started = 0.0
         threading.Thread(target=self._worker, daemon=True).start()
 
     # ---------- recording ----------
@@ -78,7 +84,8 @@ class Daemon:
         self.meeting = m
         log(f"● recording started ({'manual' if manual else ', '.join(m.apps)}) → {m.dir.name}")
 
-    def stop(self, reason=""):
+    def stop(self, reason="", discard=False):
+        """Closes the recording and queues it for processing; with `discard` deletes it (audio and folder) instead."""
         m = self.meeting
         if not m:
             return
@@ -90,11 +97,15 @@ class Daemon:
             log(f"ffmpeg: {err.strip()[-300:]}")
         short = dur < self.s.min_meeting_seconds and not m.manual
         if m.live and m.live.poll() is None:
-            if short:
+            if short or discard:
                 m.live.kill()
                 m.live.wait()
             else:
                 (m.dir / "live.stop").touch()  # the worker does a last round of corrections/notes, then exits
+        if discard:
+            log(f"■ recording skipped and deleted {reason}".strip())
+            shutil.rmtree(m.dir, ignore_errors=True)
+            return
         if short:
             log(f"■ {dur:.0f}s recording discarded (too short)")
             shutil.rmtree(m.dir, ignore_errors=True)  # on Windows a file kept open (e.g. by the console) must not block the daemon
@@ -139,7 +150,8 @@ class Daemon:
             "recording": bool(m), "meeting_dir": str(m.dir) if m else None,
             "manual": m.manual if m else None, "since": m.started if m else None,
             "apps": sorted(m.apps) if m else [], "mic_users": users or [],
-            "processing": self.processing, "queue": self.jobs.qsize()}, indent=1))
+            "processing": self.processing, "queue": self.jobs.qsize(),
+            "paused": self.paused, "pause_until": self.pause_until, "skipping": self.skipping}, indent=1))
 
     def _control(self):
         if not CONTROL_PATH.exists():
@@ -163,12 +175,73 @@ class Daemon:
                 self.start(manual, arg, apps)
             else:
                 self.start(True, arg)
+        elif verb == "pause":  # arg: deadline (epoch seconds) or "forever"; the CLI parses the human duration
+            try:
+                until = pause.decode(arg)
+            except ValueError:
+                log(f"invalid pause {arg!r} ignored")
+                return
+            self.paused, self.pause_until = True, until
+            pause.save(PAUSE_PATH, until)
+            if self.meeting:  # stops and KEEPS the recording (it is processed as usual); `skip` is the one that deletes
+                self.stop("(paused)")
+            self.mic_since = None
+            log(pause.describe(until))
+        elif verb == "resume":
+            self.resume()
+        elif verb == "skip":
+            if self.meeting:
+                self.stop("(skip)", discard=True)
+            self.skipping = True  # cleared by _detect when the microphone is released
+            self.mic_since = None
+            log("skip: this call will not be recorded")
         elif verb == "quit":  # used by `taccuino quit` / uninstall-service (Windows has no SIGTERM)
             log("shutdown requested")
             self.running = False
         elif verb == "reload":
             self.s = load_settings()
             log("settings reloaded")
+
+    def resume(self):
+        if self.paused:
+            log("resumed")
+        self.paused, self.pause_until = False, None
+        pause.clear(PAUSE_PATH)
+
+    def _detect(self, users, now: float):
+        """Automatic start/stop from the microphone users. Nothing starts while paused or skipping."""
+        if self.paused and self.pause_until is not None and now >= self.pause_until:
+            log("pause over")
+            self.resume()
+        if not users:
+            self.skipping = False  # the app released the microphone: the next session is recorded again
+        elif self.paused:
+            self.skipping = True   # a call that started during the pause is not picked up when the pause ends
+        blocked = self.paused or self.skipping
+        if users:
+            self.free_since = None
+            self.mic_since = None if blocked else (self.mic_since or now)
+            if self.meeting:
+                self.meeting.apps |= {u.app for u in users}
+            elif not blocked and now - self.mic_since >= self.s.start_delay:
+                self.start(False, apps=[u.app for u in users])
+        else:
+            self.mic_since = None
+            self.free_since = self.free_since or now
+            if self.meeting and not self.meeting.manual and now - self.free_since >= self.s.stop_delay:
+                self.stop("(microphone free)")
+
+    def _maybe_start_tray(self):
+        """Windows tray icon in its own process (a crash there never touches the recording)."""
+        if not (self.s.tray and platforms.tray_supported):
+            return
+        if self.tray is None or self.tray.poll() is not None:
+            if self.tray is not None and time.time() - self.tray_started < 60:
+                return  # it exited by itself right away: do not respawn in a loop
+            out = sys.stdout if IS_WIN and hasattr(sys.stdout, "fileno") else None
+            self.tray = subprocess.Popen([sys.executable, "-X", "utf8", "-m", "taccuino.cli", "tray"],
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out, **NO_WINDOW)
+            self.tray_started = time.time()
 
     def _maybe_refresh_vocab(self):
         """When idle (no call, no processing) rebuilds the vocabulary from the vault every vocab_refresh_days."""
@@ -194,7 +267,7 @@ class Daemon:
         if IS_WIN and hasattr(signal, "SIGBREAK"):
             signal.signal(signal.SIGBREAK, lambda *_: setattr(self, "running", False))
         log(f"taccuino listening (ASR {self.s.asr[0].split('/')[-1]} @ {self.s.asr[1]}, "
-            f"auto-detect {'on' if self.s.auto_detect else 'off'}, output {self.s.output_dir})")
+            f"auto-detect {'on' if self.s.auto_detect else 'off'}{', ' + pause.describe(self.pause_until) if self.paused else ''}, output {self.s.output_dir})")
         # resume processing left half-done (e.g. after a reboot)
         for d in sorted(MEETINGS_DIR.glob("*/audio.flac")):
             if not (d.parent / "transcript.json").exists():
@@ -205,27 +278,19 @@ class Daemon:
                 pids = {self.meeting.rec.pid} if self.meeting and self.meeting.rec and self.meeting.rec.pid else set()
                 users = mic_users(self.s.ignore_apps, pids) if self.s.auto_detect else []
                 now = time.time()
-                if users:
-                    self.free_since = None
-                    self.mic_since = self.mic_since or now
-                    if self.meeting:
-                        self.meeting.apps |= {u.app for u in users}
-                    elif now - self.mic_since >= self.s.start_delay:
-                        self.start(False, apps=[u.app for u in users])
-                else:
-                    self.mic_since = None
-                    self.free_since = self.free_since or now
-                    if self.meeting and not self.meeting.manual and now - self.free_since >= self.s.stop_delay:
-                        self.stop("(microphone free)")
+                self._detect(users, now)
                 if self.meeting and self.meeting.rec and not self.meeting.rec.alive():
                     log(f"audio capture ended unexpectedly {getattr(self.meeting.rec, 'error', '')}".strip())
                     self.stop("(capture error)")
                 self.write_state([f"{u.app} ({u.binary})" for u in users])
                 self._maybe_refresh_vocab()
+                self._maybe_start_tray()
                 time.sleep(2)
         finally:
             # unfinished processing resumes at the next start
             self.stop("(daemon stopped)")
+            if self.tray and self.tray.poll() is None:
+                self.tray.terminate()
             STATE_PATH.unlink(missing_ok=True)
 
 
