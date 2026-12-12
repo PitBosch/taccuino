@@ -110,8 +110,11 @@ def handle_note(s: Settings, note: str, mdir: Path | None, elapsed: float | None
         due = t.get("due") if re.match(r"^\d{4}-\d{2}-\d{2}$", str(t.get("due") or "")) else None
         if explicit:
             if not jira.configured(s):
-                msgs.append("Jira not connected: add the Atlassian connector to Claude Code "
-                            "(claude.ai → Settings → Connectors). Keeping the task among the proposals.")
+                msgs.append("Jira needs Claude Code (llm = claude) with the Atlassian connector "
+                            "(claude.ai → Settings → Connectors). Keeping the task among the proposals."
+                            if (s.llm or "claude") == "claude" else
+                            f"Jira works only with Claude Code, but llm is {s.llm!r}. "
+                            "Keeping the task among the proposals.")
                 explicit = False
             else:
                 try:

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import llm
 from .audio import SR, load_channels, speech_ratio
 from .config import Settings
 from .engines import Diarizer, Turn, make_asr
@@ -182,20 +183,20 @@ def process_meeting(mdir: Path, s: Settings, log=print) -> Path:
     had_folder = bool(folder)  # folder already chosen before this run (the note may have been moved by hand)
     if s.summarize and lines and not folder:
         from .summarize import choose_folder
-        log("Claude looks at the archive to choose the folder …")
+        log("the LLM looks at the archive to choose the folder …")
         try:
             folder, reason = choose_folder(s, transcript, user_notes)
         except Exception as e:  # noqa: BLE001
             log(f"folder choice: {e}")  # fallback: the summary proposes it
     if s.summarize and lines:
-        log("asking Claude Code (Haiku) for the notes …")
+        log(f"asking {llm.label(s)} for the notes …")
         try:
             t_title, t_folder, notes = summarize(s, transcript, user_notes, started, duration, meta.get("apps", []),
                                                  folder)
             title = t_title or title  # the title Haiku wrote from the content wins over the provisional/manual one
             folder = folder or t_folder
         except Exception as e:  # noqa: BLE001
-            log(f"Claude Code not available: {e}")
+            log(f"{llm.label(s)} not available: {e}")
             notes = f"> Notes not generated: {e}\n> Regenerate with `taccuino summarize \"{mdir}\"`."
     title = title or "Meeting"
 

@@ -166,8 +166,8 @@ class Captions:
                 elif kind == "status":
                     self.status.configure(text=val[0], fg=val[1])
                 elif kind == "answer":
-                    if val.strip() == "… Claude is thinking":
-                        val = "Claude (Haiku) is thinking…"
+                    if val.strip() == "… the LLM is thinking":
+                        val = "The LLM is thinking…"
                         self._append([(val + "\n", "info")])
                     else:
                         self._append([(val + "\n", "answer")])

@@ -112,7 +112,7 @@ class LiveNotes:
             out = llm.run_llm(self.s, NOTES_PROMPT.format(folder_rule=rule, vocab=prompt_text(self.s, folder=folder or None) or "-", prev=prev[-4000:], user=user,
                                                          span=span, new=new), timeout=120)
         except Exception as e:  # noqa: BLE001
-            print(f"live notes: Claude not available ({e})", flush=True)
+            print(f"live notes: LLM not available ({e})", flush=True)
             return
         self.upto = lines[-1].end
         title, bullets = meta.get("live_title", ""), []

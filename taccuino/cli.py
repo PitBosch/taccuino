@@ -1,8 +1,8 @@
-"""taccuino — records, diarizes and transcribes meetings locally (CPU or Intel GPU/NPU); Claude Code writes the notes.
+"""taccuino — records, diarizes and transcribes meetings locally (CPU or Intel GPU/NPU); a coding-agent harness (Claude Code by default) writes the notes.
 
   taccuino                        interactive console (recap the last 5 min, questions, notes…)
   taccuino recap [MIN]            recaps the last MIN minutes (default 5) of the meeting
-  taccuino ask "question"         asks Claude about the current (or last) meeting
+  taccuino ask "question"         asks the LLM about the current (or last) meeting
   taccuino captions               small always-on-top window with the live transcript
   taccuino daemon                 runs the always-on service (usually via systemd / Task Scheduler)
   taccuino install-service        installs and starts the service (systemd user unit on Linux, login task on Windows)
@@ -17,7 +17,7 @@
   taccuino jira [ok N|no N]       the secretary's Jira proposals
   taccuino vocabulary [--show]    Haiku builds the vocabulary (names, projects, terms) from the Obsidian vault
   taccuino process FILE|DIR       processes an audio/video file or a meeting folder
-  taccuino summarize DIR          regenerates only Claude's notes
+  taccuino summarize DIR          regenerates only the LLM's notes
   taccuino list                   latest processed meetings
   taccuino devices                OpenVINO devices and audio sources
   taccuino doctor                 checks requirements and configuration (read-only)
@@ -91,6 +91,8 @@ def main(argv=None):
     st.add_argument("--model", default="", help="parakeet-q4 | turbo-q8-cpu | turbo-int8 | turbo-int4 | small-int8 | small-int4 | base-int8")
     st.add_argument("--download", action="store_true", help="download the ASR model")
     st.add_argument("--with-diarization", action="store_true", help="with --download: also download diarization")
+    st.add_argument("--llm", default="", help="harness that writes the notes: claude | codex | gemini | opencode | custom "
+                    "(default: Claude Code if installed, else the first one found)")
     st.add_argument("--service", action="store_true", help="install the start-at-login service")
     sub.add_parser("console").add_argument("--plain", action="store_true", help="simple console, no TUI")
     sub.add_parser("recap", aliases=["riassumi"]).add_argument("minutes", nargs="?", default="5")
@@ -136,7 +138,8 @@ def main(argv=None):
 
     elif a.cmd == "setup":
         from .setup_wizard import setup
-        setup(a.yes, a.output_dir, a.model, a.profile or "", a.download, a.service, a.with_diarization, a.language)
+        setup(a.yes, a.output_dir, a.model, a.profile or "", a.download, a.service, a.with_diarization, a.language,
+              a.llm)
 
     elif a.cmd == "vocabulary":
         from .vocab import VOCAB_PATH, build, terms
@@ -208,7 +211,7 @@ def main(argv=None):
         if a.at:
             cuts = [(parse_ts(a.at), "manual cut")]
         else:
-            print("Claude is looking for where the next meeting starts …")
+            print("the LLM is looking for where the next meeting starts …")
             cuts = find_splits(s, LiveTranscript(mdir, s).clean_lines())
             if not cuts:
                 sys.exit("Haiku sees only one meeting in this recording. Give the point yourself: taccuino split DIR MM:SS")

@@ -53,7 +53,7 @@ HELP = """Commands (also without the slash: r, t, n, s, h, q)
   /split [title]      back-to-back calls: close this meeting and open another right away
   /live               show/hide the live transcript
   /status · /help · /quit
-Any other sentence is a question to Claude Haiku about the meeting (in progress or the last one).
+Any other sentence is a question to the LLM about the meeting (in progress or the last one).
 Tab completes commands · ↑↓ history · Esc cancels the incoming answer · Ctrl-D quits"""
 WORKING = "Working"
 

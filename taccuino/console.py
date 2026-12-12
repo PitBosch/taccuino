@@ -8,7 +8,7 @@
   start [title]  start a manual recording · stop  stop it
   live           show/hide the transcribed lines as they arrive
   s              status · h  help · q  quit
-  any other sentence → question to Claude about the meeting (in progress or the last one); if you say who a voice
+  any other sentence → question to the LLM about the meeting (in progress or the last one); if you say who a voice
                  is ("Call A is Marco", "from 12:30 on Call A is Marco") the labels are fixed
 """
 from __future__ import annotations
@@ -147,7 +147,7 @@ class Console:
         print(text + "\n" + DIM(f"({secs:.0f}s)"), flush=True)
 
     @contextlib.contextmanager
-    def thinking(self, label: str = "Claude is thinking"):
+    def thinking(self, label: str = "the LLM is thinking"):
         print(DIM(f"… {label}"), flush=True)
         try:
             yield
@@ -251,7 +251,7 @@ class Console:
             with self.thinking():
                 out = ask(self.s, text, question, scope)
         except Exception as e:  # noqa: BLE001
-            self.error(f"Claude not available: {e}")
+            self.error(f"LLM not available: {e}")
             return
         if self.cancelled():
             return

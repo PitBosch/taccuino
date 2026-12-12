@@ -1,20 +1,19 @@
 """Diagnostics and guided configuration, identical on Linux and Windows.
 
-  taccuino doctor                    checks everything read-only (ASR engine, RAM, ffmpeg, Claude, models, audio…)
+  taccuino doctor                    checks everything read-only (ASR engine, RAM, ffmpeg, LLM harness, models, audio…)
   taccuino setup [options]           proposes profile and model for this machine and writes the configuration
 
 `setup` changes nothing you already set, except what you ask for with the options. Without a terminal
-(e.g. launched by Claude Code) `--yes` is required.
+(e.g. launched by a coding agent) `--yes` is required.
 """
 from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-from . import platforms
+from . import llm, platforms
 from .config import (ASR_MODELS, ASR_PROFILES, CONFIG_PATH, DATA_DIR, is_native, is_whisper_cpp, load_settings,
                      model_path,
                      save_settings)
@@ -55,16 +54,6 @@ def recommend_whisper(ram_gb: float, devices: list[str]) -> tuple[str, str, str]
     return "xe", "small-int8", f"GPU found and only {ram_gb:.0f} GB of RAM: small model"
 
 
-def _claude_ok(claude_bin: str) -> str:
-    exe = shutil.which(claude_bin) or claude_bin
-    try:
-        r = subprocess.run(platforms.command(exe, "--version"), capture_output=True, text=True, timeout=20,
-                           **platforms.NO_WINDOW)
-        return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else ""
-    except Exception:  # noqa: BLE001
-        return ""
-
-
 def doctor() -> int:
     """Prints the state of every requirement; returns the number of blocking problems."""
     from .vocab import find_vault
@@ -87,8 +76,22 @@ def doctor() -> int:
     line(ram > 0 or None, "RAM", f"{ram:.1f} GB")
     for exe in ("ffmpeg", "ffprobe"):
         line(bool(shutil.which(exe)), exe, shutil.which(exe) or platforms.ffmpeg_hint or "to be installed")
-    ver = _claude_ok(s.claude_bin)
-    line(bool(ver), "Claude Code (notes, titles, folders)", ver or f"not found ({s.claude_bin})")
+    try:
+        ver, exe = llm.version(s), llm.executable(s)
+    except RuntimeError as e:
+        ver, exe = "", str(e)
+    what = f"{llm.LABELS.get(s.llm, s.llm)} (notes, titles, folders)"
+    if (s.llm or "claude") == "custom":
+        line(bool(s.llm_command and shutil.which(s.llm_command[0])), what, " ".join(s.llm_command) or exe)
+    elif ver:
+        line(True, what, f"{ver} [llm = {s.llm}]")
+    else:
+        others = llm.detect()
+        hint = (f"; found instead: {', '.join(others)} (taccuino setup --llm NAME)" if others else
+                "; no harness is installed: transcription still works, but there will be no notes")
+        line(False, what, f"not found ({exe}){hint}")
+    if s.llm != "claude" and (s.llm or "") in llm.PRESETS and not llm.can_read_dir(s):
+        line(None, "folder choice", "no file access for this harness: it picks from the folder list in the prompt; Jira is Claude-only")
     have = (model_path(model) / ".taccuino-complete").exists()
     line(have, f"model {model.split('/')[-1]} on {device}", "downloaded" if have else "to download: taccuino download")
     if is_native(model):
@@ -121,12 +124,12 @@ measured). If the live transcript falls behind during a call, transcribe only at
 
 CONSENT_REMINDER = (
     "Reminder: Taccuino records the other participants too: tell them and follow local law (consent, GDPR) and your\n"
-    "employer's rules. Audio stays on this PC; transcript text goes to Anthropic via Claude Code. See README.md."
+    "employer's rules. Audio stays on this PC; transcript text goes to the provider of your LLM harness (Anthropic for Claude Code). See README.md."
 )
 
 
 def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str = "", download: bool = False,
-          service: bool = False, with_diarization: bool = False, language: str = "") -> None:
+          service: bool = False, with_diarization: bool = False, language: str = "", llm_name: str = "") -> None:
     from .vocab import find_vault
     s = load_settings()
     raw = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
@@ -159,6 +162,13 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
         changes["language"] = None if language == "auto" else language
     elif not raw and (lang := platforms.system_language()) and lang != s.language:
         changes["language"] = lang  # first install: the language of the system, not the built-in "it"
+    found = llm.detect()
+    if llm_name:
+        if llm_name not in llm.CHOICES:
+            sys.exit(f"Unknown harness {llm_name!r}. Available: {', '.join(llm.CHOICES)}")
+        changes["llm"] = llm_name
+    elif "llm" not in raw and (best := llm.pick(found)) and best != s.llm:
+        changes["llm"] = best  # Claude Code if installed, else the first harness found
     vault = find_vault(s)
     if vault and "vault_path" not in raw:
         changes["vault_path"] = str(vault)  # only for the vocabulary; notes go where you say (--output-dir)
@@ -166,6 +176,8 @@ def setup(yes: bool = False, output_dir: str = "", model: str = "", profile: str
     print(f"Machine: {'Windows' if platforms.IS_WIN else 'Linux'}, {ram:.1f} GB of RAM, OpenVINO devices: "
           f"{', '.join(devs) or 'none'}")
     print(f"Recommended: profile {rec_profile}, model {rec_model} — {why}")
+    print("LLM harnesses found: " + (", ".join(f"{n} ({p})" for n, p in found.items()) or
+          "none (transcription still works, but there will be no notes until you install one)"))
     print("Configuration changes:" if changes else "No configuration changes.")
     for k, v in changes.items():
         print(f"  {k} = {v!r}")
