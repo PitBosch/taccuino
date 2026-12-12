@@ -27,6 +27,7 @@ MEETINGS_DIR = DATA_DIR / "meetings"
 CONFIG_PATH = DATA_DIR / "config.json"
 STATE_PATH = DATA_DIR / "state.json"
 CONTROL_PATH = DATA_DIR / "control"
+PAUSE_PATH = DATA_DIR / "pause.json"
 
 ASR_PROFILES = {
     "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~230 MB of RAM
@@ -75,6 +76,8 @@ class Settings:
 
     # --- automatic meeting detection ---
     auto_detect: bool = True
+    # Windows: the daemon starts a tray icon (listening/recording/paused, Pause/Skip/Resume menu)
+    tray: bool = platforms.IS_WIN
     # apps that keep the microphone open but are not meetings (binary name or application.name)
     ignore_apps: list = field(default_factory=lambda: ["ffmpeg", "pw-record", "parecord", "arecord",
                                                        "easyeffects", "obs", "speech-dispatcher"])
