@@ -11,15 +11,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from meeting import LINES, NAMES  # noqa: E402
+from meeting import LINES, NAMES, SPEED, STEP, T_FIRST  # noqa: E402
 
 data, notes, note_json = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 T_CALL = float(os.environ.get("T_CALL", 2.4))     # Teams opens the microphone
-T_FIRST = 1.2                                      # first line, seconds after the call starts
-STEP = float(os.environ.get("STEP", 0.75))         # seconds between lines
-SPEED = 10                                         # one real second = 10 s of meeting (compressed for the demo)
-T_END = T_FIRST + STEP * len(LINES) + 0.8
-T_PROC = 2.2                                       # "processing" duration
+T_END = T_FIRST + STEP * len(LINES) + 3.0
+T_PROC = 1.5                                       # "processing" duration
 mdir = data / "meetings" / "2026-03-02_1000"
 t0 = time.time()
 pid = os.getpid()

@@ -21,7 +21,19 @@ Sleep 0.9s
 Type "taccuino status" Enter
 Sleep 0.7s
 Type "taccuino" Enter
-Sleep 8.4s
+Sleep 5.4s
+Type@55ms "what did Sam say about the crashes?"
+Sleep 300ms
+Enter
+Sleep 2.5s
+Type "r"
+Sleep 300ms
+Enter
+Sleep 3.0s
+Type@55ms "n payment fix feels tight"
+Sleep 300ms
+Enter
+Sleep 2.4s
 Ctrl+D
 Sleep 300ms
 Type "clear" Enter

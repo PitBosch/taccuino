@@ -14,6 +14,7 @@ from taccuino.summarize import summarize  # noqa: E402
 
 work = Path(sys.argv[1])
 s = load_settings()
+s.llm, s.llm_command = "claude", []
 s.output_dir = str(work / "home" / "Notes")   # fake archive: the folders Haiku chooses from
 ls = [Line(i * 10 + 1, i * 10 + 8, sp.replace("Call A", "Sam").replace("Call B", "Priya"), t)
       for i, (sp, t) in enumerate(LINES)]
