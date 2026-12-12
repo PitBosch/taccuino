@@ -108,6 +108,40 @@ def total_ram_gb() -> float:
     return 0.0
 
 
+def process_memory_mb(pid: int) -> float | None:
+    """Memory in MB used by ``pid`` (private bytes), or ``None``."""
+    class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_ulong),
+            ("PageFaultCount", ctypes.c_ulong),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+            ("PrivateUsage", ctypes.c_size_t),
+        ]
+
+    k32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    handle = k32.OpenProcess(0x1000 | 0x0010, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
+    if not handle:
+        return None
+    try:
+        pmc = PROCESS_MEMORY_COUNTERS_EX()
+        pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX)
+        if psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+            return pmc.PrivateUsage / (1024 * 1024)
+    except OSError:
+        pass
+    finally:
+        k32.CloseHandle(handle)
+    return None
+
+
 def set_priority(role: str) -> None:
     """role "capture": the daemon, which records; it must never be starved by the transcription, and Windows 11
     must not put it in efficiency mode (EcoQoS) because it has no window. role "background": live worker, final

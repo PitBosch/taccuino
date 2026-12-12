@@ -146,7 +146,9 @@ class Daemon:
     def write_state(self, users=None):
         m = self.meeting
         STATE_PATH.write_text(json.dumps({
-            "pid": __import__("os").getpid(), "updated": time.time(),
+            "pid": __import__("os").getpid(),
+            "live_pid": m.live.pid if m and m.live and m.live.poll() is None else None,
+            "updated": time.time(),
             "recording": bool(m), "meeting_dir": str(m.dir) if m else None,
             "manual": m.manual if m else None, "since": m.started if m else None,
             "apps": sorted(m.apps) if m else [], "mic_users": users or [],
