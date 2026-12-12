@@ -125,6 +125,6 @@ Write: detected system and hardware, chosen profile/model and why, where notes a
   anyway, restart Taccuino (`taccuino quit`, then `taccuino install-service`).
 - **No system audio** (only the microphone in the note): Teams/Meet uses a device other than the default;
   see `taccuino devices` and `taccuino config system_source`.
-- **High RAM**: only one model at a time is in memory; Parakeet ~230 MB, Whisper `turbo-int8` ~1–2 GB.
+- **High RAM**: only one model at a time is in memory; Parakeet ~200–300 MB, Whisper `turbo-int8` ~1–2 GB.
 - **Linux**: audio/systemd integration is covered only partially by the tests (`docs/linux/README.md`): if a step
   fails, report the exact error to the user.

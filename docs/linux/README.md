@@ -58,7 +58,7 @@ logged-in Claude Code, a CPU with AVX2). For Whisper on the GPU instead (`setup 
 
 ## Limits and things to know
 
-- **RAM**: Parakeet ~230 MB in the live worker (measured on this platform); Whisper turbo int8 ~1–2 GB.
+- **RAM**: Parakeet ~200–300 MB in the live worker (measured on this platform); Whisper turbo int8 ~1–2 GB.
 - **NPU**: on the Core Ultra 7 155H (Windows) the NPU gave `DEVICE_LOST` in long calls; not measured on Linux.
 - With speakers the microphone also picks up the call: the duplicated lines are dropped by similarity.
   Headphones are better.

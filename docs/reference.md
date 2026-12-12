@@ -167,7 +167,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 
 | key | default | notes |
 |---|---|---|
-| `profile` | `parakeet` | `parakeet` (CPU, ~230 MB of RAM; what setup picks), `xe` (Whisper on the Intel GPU, ~1–2 GB), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
+| `profile` | `parakeet` | `parakeet` (CPU, ~200–300 MB of RAM; what setup picks), `xe` (Whisper on the Intel GPU, ~1–2 GB), `whisper-cpu` (Whisper turbo on whisper.cpp, CPU, slow), `npu`, `cpu` (Whisper small on OpenVINO, CPU) |
 | `asr_model` | — | replaces the profile's model (OpenVINO repo on Hugging Face) |
 | `language` | `it` (setup proposes the system's) | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
@@ -259,7 +259,7 @@ parakeet-build`): Linux `sudo apt install git cmake g++`; Windows Git, CMake and
 | | WER | mean live latency | RAM (whole process) |
 |---|---|---|---|
 | Whisper turbo int8, GPU (`xe`) | 2.63% | 2.25 s | ~1.6 GB (process + GPU buffers) |
-| **Parakeet q4 streaming, CPU** | 3.72% | 0.51 s | ~230 MB live, peak ~370 MB on the final note |
+| **Parakeet q4 streaming, CPU** | 3.72% | 0.51 s | ~190 MB typical, 305 MB peak live (all processes, PSS); peak ~370 MB on the final note |
 
 Long audio: 5 min in 21 s (turns longer than 30 s are cut at the quietest point).
 

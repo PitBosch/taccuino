@@ -1,7 +1,7 @@
 [project]
 name = "taccuino"
 version = "0.1.0"
-description = "Always-on meeting recorder for weak laptops: local transcription on the CPU (~230 MB of RAM), Markdown notes by your coding agent (Claude Code, Codex, Gemini CLI, opencode)"
+description = "Always-on meeting recorder for weak laptops: local transcription on the CPU (~200–300 MB of RAM), Markdown notes by your coding agent (Claude Code, Codex, Gemini CLI, opencode)"
 readme = "README.md"
 requires-python = ">=3.10"
 keywords = ["meeting notes", "transcription", "speech-to-text", "parakeet", "whisper", "obsidian", "claude-code"]

@@ -32,14 +32,14 @@ def ov_devices() -> list[str]:
 
 
 def recommend(ram_gb: float) -> tuple[str, str, str]:
-    """(profile, model key, reason). Parakeet is the default on every machine: ~230 MB of RAM, faster than Whisper on
+    """(profile, model key, reason). Parakeet is the default on every machine: ~200–300 MB of RAM, faster than Whisper on
     the GPU, and on real calls (Windows, after the capture fix) its transcript is as good. It also leaves the GPU to
     the call app (Teams uses it).
 
     `recommend_whisper` is the choice for `--profile xe|cpu`. The NPU is never picked automatically: it is unstable
     in long calls (ZE_RESULT_ERROR_DEVICE_LOST seen twice on a Core Ultra 7 155H, cause not confirmed)."""
     return ("parakeet", "parakeet-q4",
-            f"Parakeet on the CPU: ~230 MB of RAM ({ram_gb:.0f} GB of RAM on this machine)")
+            f"Parakeet on the CPU: ~200–300 MB of RAM ({ram_gb:.0f} GB of RAM on this machine)")
 
 
 def recommend_whisper(ram_gb: float, devices: list[str]) -> tuple[str, str, str]:

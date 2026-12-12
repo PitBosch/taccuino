@@ -42,7 +42,9 @@ curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh
 The script ([install.ps1](install.ps1), [install.sh](install.sh): read it first if you like) installs
 [uv](https://github.com/astral-sh/uv) and a private Python for your user, Taccuino, the transcription model and its
 prebuilt library, ffmpeg if missing (portable copy on Windows), and a service that starts at login. Run it again to
-upgrade; `-Uninstall` / `--uninstall` removes it and keeps your notes. Details:
+upgrade; `-Uninstall` / `--uninstall` removes it and keeps your notes. On Windows you can also download
+`Install-Taccuino.cmd` from the [latest release](https://github.com/PitBosch/taccuino/releases/latest) and
+double-click it. Details:
 [Windows](docs/windows/README.md) · [Linux](docs/linux/README.md) · have your agent do it: open Claude Code in the repo
 and say *"follow claude_install.md"*.
 
@@ -200,6 +202,27 @@ taccuino process call.mp4           # notes from an existing audio/video file
 
 Notes go to `output_dir` (default `Documents/Taccuino`; your Obsidian vault works great). All commands and settings:
 [docs/reference.md](docs/reference.md).
+
+## FAQ
+
+**I already have Python. Will it mess with it?** No. The installer gives Taccuino its own isolated environment (it
+reuses a Python 3.12 if you have one, otherwise uv downloads a private one that is not put on your PATH). Your Python,
+your packages, venvs and conda are untouched; only the `taccuino` command is added to `~/.local/bin`.
+
+**Does it work offline?** Recording and transcription do, once the model is downloaded (setup does it). The notes
+need your harness, so they need its model: online for Claude/Codex/Gemini, offline with a local `custom` command.
+
+**Can the notes be 100% local?** Yes, with `llm = custom` and a local model (example in
+[Your harness, your model](#your-harness-your-model)). It costs the RAM that Taccuino otherwise saves you.
+
+**Teams uses my headset, not the default device. Does it still record?** Taccuino records the **default** microphone
+and the **default** output, and follows them if they change during the call (checked every few seconds). If Teams is
+set to a different device, make that device the system default (or set Teams to "default").
+
+**Does it join the call, or tell the others?** No bot joins: it records your own audio, so nobody is notified. That is
+exactly why you must tell them yourself (see below).
+
+**Mac?** Not yet, the platform layer is ready for it: [help wanted](https://github.com/PitBosch/taccuino/issues/3).
 
 ## Recording, consent and work computers
 

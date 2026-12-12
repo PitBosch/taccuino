@@ -2,7 +2,7 @@
 
 Tested on Windows 11 with an Intel Core Ultra 7 155H (Arc iGPU + NPU), 15.5 GB of RAM: service at login, microphone +
 system audio capture, live transcription with Parakeet on the CPU (the default) and with Whisper on the GPU (`xe`),
-notes and titles with Haiku, folder choice. On real Teams calls Parakeet is as good as Whisper, faster, uses ~230 MB
+notes and titles with Haiku, folder choice. On real Teams calls Parakeet is as good as Whisper, faster, uses ~200–300 MB
 of RAM and leaves the GPU to Teams.
 
 ## How it works here
@@ -52,7 +52,7 @@ powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw
 ```
 
 Behind a company proxy the installer uses the Windows proxy settings (and `UV_NATIVE_TLS=1`, so uv trusts the Windows
-certificate store). If your antivirus or policy blocks `github.com`, `astral.sh` or `pypi.org`, use the manual install.
+certificate store). If your antivirus or policy blocks `github.com`, `astral.sh` or `pypi.org` (Python packages), use the manual install.
 
 **Whisper on the Intel GPU/NPU** needs OpenVINO (several hundred MB), which is an optional extra:
 `$env:TACCUINO_WHISPER = 1` followed by the one-liner above, then `taccuino setup --profile xe --download`.
@@ -100,7 +100,7 @@ function taccuino { $env:PYTHONUTF8 = 1; & "C:\path\to\the\repo\.venv\Scripts\ta
 - **NPU**: with the `npu` profile we saw `ZE_RESULT_ERROR_DEVICE_LOST` twice during Teams calls (cause not
   confirmed). On a device error Whisper reloads on the same device and retries (twice). `taccuino setup` never picks
   the NPU by itself.
-- **RAM**: Parakeet ~230 MB. With Whisper large-v3-turbo int8 loaded the live worker process takes about 1-2 GB; on
+- **RAM**: Parakeet ~200–300 MB. With Whisper large-v3-turbo int8 loaded the live worker process takes about 1-2 GB; on
   tighter machines `taccuino setup --profile xe` proposes `turbo-int4` or `small-int8` (heuristic thresholds, not
   measured: try with `scripts/bench_asr.py`). Only one model is in RAM at a time.
 - **Teams with a device other than the Windows default**: the system audio is not recorded. Align Teams' device or

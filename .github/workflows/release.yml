@@ -1,5 +1,5 @@
-# On a version tag (v0.1.0…): build the wheel and sdist, publish them to PyPI (trusted publishing, no token in the
-# repo) and create the GitHub release with the changelog section of that version.
+# On a version tag (v0.1.0…): build the wheel and sdist and create the GitHub release with the changelog section of
+# that version, the packages and the double-click Windows installer (Install-Taccuino.cmd pinned to the tag).
 name: release
 on:
   push:
@@ -23,19 +23,6 @@ jobs:
           name: dist
           path: dist/
 
-  pypi:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
-
   github-release:
     needs: build
     runs-on: ubuntu-latest
@@ -52,4 +39,6 @@ jobs:
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## \\[?"v"\\]?" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          sed "s/TACCUINO_REF=master/TACCUINO_REF=$GITHUB_REF_NAME/" Install-Taccuino.cmd > dist/Install-Taccuino.cmd
+          grep -q "TACCUINO_REF=$GITHUB_REF_NAME" dist/Install-Taccuino.cmd
           gh release create "$GITHUB_REF_NAME" dist/* --title "Taccuino $GITHUB_REF_NAME" --notes-file notes.md --latest

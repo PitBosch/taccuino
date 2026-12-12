@@ -1,7 +1,7 @@
 """Settings and paths.
 
 ASR profiles:
-  - "parakeet"   : Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~230 MB of RAM; the default)
+  - "parakeet"   : Parakeet on whisper.cpp, CPU, encoder weights streamed from disk (~200–300 MB of RAM; the default)
   - "xe"         : Whisper via OpenVINO on an Intel Iris Xe / Arc iGPU (~1-2 GB of RAM; the alternative)
   - "whisper-cpu": Whisper large-v3-turbo on whisper.cpp, CPU, encoder weights streamed from disk (~500 MB of RAM);
                    accurate but slow on a laptop CPU (17-60 s per 30 s window measured on an i5-1145G7)
@@ -30,7 +30,7 @@ CONTROL_PATH = DATA_DIR / "control"
 PAUSE_PATH = DATA_DIR / "pause.json"
 
 ASR_PROFILES = {
-    "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~230 MB of RAM
+    "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~200–300 MB of RAM
     "whisper-cpu": ("ggerganov/whisper-large-v3-turbo-q8_0", "CPU"),  # whisper.cpp, weights read from disk: ~500 MB
     "xe": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "GPU"),
     "npu": ("OpenVINO/whisper-large-v3-turbo-int8-ov", "NPU"),
@@ -38,7 +38,7 @@ ASR_PROFILES = {
 }
 
 # Models picked by `taccuino setup --model` (real Hugging Face repos). Whisper ones from most accurate to lightest.
-# RAM was not measured for all of them: only parakeet-q4 (~230 MB) and turbo-int8 (~1-2 GB with the model loaded).
+# RAM was not measured for all of them: only parakeet-q4 (~200–300 MB) and turbo-int8 (~1-2 GB with the model loaded).
 ASR_MODELS = {
     "parakeet-q4": "ggml-org/parakeet-tdt-0.6b-v3-q4_0",  # not Whisper: Parakeet on whisper.cpp (CPU)
     "turbo-q8-cpu": "ggerganov/whisper-large-v3-turbo-q8_0",  # Whisper on whisper.cpp (CPU), not OpenVINO

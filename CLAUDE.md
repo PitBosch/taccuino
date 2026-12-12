@@ -1,7 +1,7 @@
 # Taccuino — guide for whoever changes the code
 
 Always-on meeting recorder (Windows and Linux): daemon + live worker + console/TUI + pipeline. Transcribes with
-Parakeet (whisper.cpp on the CPU, `native/`, the default: ~230 MB of RAM, as good as Whisper on real calls) or
+Parakeet (whisper.cpp on the CPU, `native/`, the default: ~200–300 MB of RAM, as good as Whisper on real calls) or
 Whisper (OpenVINO GenAI, Intel GPU/NPU/CPU, the alternative); notes,
 titles, folder choice and corrections are done by a coding-agent harness run headless (default Claude Code, Haiku, `claude -p`; also codex, gemini, opencode or a custom command: `llm.py`). For installation see `claude_install.md`;
 for usage `README.md` and `docs/`.
