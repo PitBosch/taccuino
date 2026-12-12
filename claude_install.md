@@ -21,24 +21,39 @@ the last check has passed. If a step fails twice, stop and explain to the user w
 
 ## 1. Understand the machine
 
-```bash
-python --version        # needs ≥ 3.10 (3.12 recommended)
-```
-
-- **Windows** → PowerShell. Prerequisites: `winget install Python.Python.3.12`, `winget install Gyan.FFmpeg`,
-  `winget install Git.Git`,
-  `setx PYTHONUTF8 1` (then a new shell is needed: in the following calls use `$env:PYTHONUTF8=1`).
-- **Linux** → bash. Prerequisites: PipeWire with pipewire-pulse, `ffmpeg`, `python3-venv`, `git`.
+- **Windows** → PowerShell. **Linux** → bash. Nothing else is needed beforehand: the installer brings its own Python.
+- On Linux `ffmpeg` (with `ffprobe`) and PipeWire with pipewire-pulse must exist: `ffmpeg -version`. If ffmpeg is
+  missing the installer prints the exact `sudo` command for the distribution and stops: ask the user to run it (do not
+  use sudo without asking). On Windows a portable ffmpeg is downloaded if there is none.
 - In any case an **authenticated Claude Code** is needed (a Claude account; without it there are no notes, only the
   local transcript): `claude -p "hello"` must answer. If it does not, ask the user to log
   in (`! claude` in the prompt) and try again.
 
-Check: `ffmpeg -version`, `ffprobe -version` and `git --version` work. Otherwise install them and reopen the shell.
 No compiler is needed: the Parakeet library is downloaded prebuilt. Only if `setup` says it has to build it (CPU without
-AVX2, no internet access to GitHub) install cmake and a compiler (Linux: `cmake g++`; Windows: `Kitware.CMake` and
-Visual Studio Build Tools with the "Desktop development with C++" workload).
+AVX2, no internet access to GitHub) install git, cmake and a compiler (Linux: `git cmake g++`; Windows: `Git.Git`,
+`Kitware.CMake` and Visual Studio Build Tools with the "Desktop development with C++" workload).
 
-## 2. Environment and package
+## 2. Install (one command, per user, no administrator rights)
+
+```powershell
+# Windows
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
+```
+
+```bash
+# Linux
+curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh
+```
+
+It installs uv, Taccuino (own Python 3.12), ffmpeg on Windows if missing, and runs
+`taccuino setup --yes --download --service` itself. If the user does not want the service or the download now, set
+`TACCUINO_NO_SERVICE=1` / `TACCUINO_NO_DOWNLOAD=1` (Linux also accepts `--no-service`, `--no-download`; for a branch or
+tag `TACCUINO_REF`). It can take several minutes (the Parakeet model is ~340 MB). Open a new shell afterwards.
+
+Check: `taccuino --help` prints the commands. If `taccuino` is not found, use `~/.local/bin/taccuino`
+(Windows: `%USERPROFILE%\.local\bin\taccuino.exe`).
+
+<details><summary>Developer install from a checkout (instead of the above)</summary>
 
 ```bash
 # Windows                                  # Linux
@@ -46,8 +61,8 @@ py -3.12 -m venv .venv                     python3 -m venv .venv
 .venv\Scripts\pip install -e .             .venv/bin/pip install -e .
 ```
 
-Check: `.venv/Scripts/taccuino --help` (Windows) or `.venv/bin/taccuino --help` (Linux) prints the commands.
-The installation downloads OpenVINO and sherpa-onnx: it can take a few minutes.
+Then `taccuino setup --yes --download --service` as in step 4. Whisper (OpenVINO) is an extra: `pip install -e ".[whisper]"`.
+</details>
 
 ## 3. Diagnosis
 
@@ -62,11 +77,13 @@ taccuino doctor
 | `ffmpeg` / `ffprobe` | install them (step 1) |
 | `Claude Code` | log in (step 1) |
 | `model …`, `Parakeet library` and `daemon` | normal now: fixed in step 4 |
-| `OpenVINO` | only blocks with a Whisper profile; with Parakeet it is informative (`·`) |
+| `OpenVINO` | only blocks with a Whisper profile (install the whisper extra, the line says how); with Parakeet it is informative (`·`) |
 
 `·` are information, not problems. Do not move to step 4 with other ✗.
 
 ## 4. Configuration, model and service
+
+The installer already ran `setup` with the defaults. To apply what the user chose (or if you installed from a checkout):
 
 ```bash
 taccuino setup --yes --download --service --output-dir "<folder chosen by the user>"
@@ -78,7 +95,7 @@ user wants another), **downloads the Parakeet library** prebuilt for this CPU (i
 compiler, a few minutes) and downloads the model; report what it prints to the user.
 
 - If the build fails and cannot be fixed (missing compiler, unsupported CPU), Whisper is the alternative:
-  `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu`. The model is then picked from the RAM
+  `taccuino setup --yes --download --profile xe` (Intel GPU) or `--profile cpu` (they need the whisper extra, see step 3). The model is then picked from the RAM
   (heuristic thresholds, not measured: suggest `scripts/bench_asr.py` on tight machines).
 - **The NPU is never picked automatically** (unstable in long calls). If the user wants it: `--profile npu`.
 
@@ -101,8 +118,8 @@ Write: detected system and hardware, chosen profile/model and why, where notes a
 
 ## Known problems
 
-- **Windows**: `taccuino` not recognised in PowerShell → use the full path of `.venv\Scripts\taccuino.exe` or
-  add the function to the profile (see `docs/windows/README.md`; PowerShell 5.1 and 7 have different profiles).
+- **Windows**: `taccuino` not recognised in PowerShell → open a new one (the installer adds `%USERPROFILE%\.local\bin`
+  to the user PATH) or use the full path of `taccuino.exe` there.
   `schtasks` denied without administrator → there is already an automatic fallback. Broken accents → `PYTHONUTF8`.
   `parakeet-build` says the file is in use → a Taccuino process has the old library loaded: the new one is installed
   anyway, restart Taccuino (`taccuino quit`, then `taccuino install-service`).

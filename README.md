@@ -61,11 +61,17 @@ Figures measured on an i5-1145G7, see [docs/reference.md](docs/reference.md#mode
 ## In short
 
 ```bash
-pip install -e .          # in a venv, from the repo folder
+# Windows (PowerShell, no administrator rights)
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
+# Linux
+curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh
+
 taccuino doctor           # checks requirements: ffmpeg, Claude Code, RAM, model, audio
-taccuino setup --download --service   # configures Parakeet, downloads library and model, installs the service
 taccuino                  # console on the meeting in progress (or the last one)
 ```
+
+The installer sets up Python, Taccuino, the Parakeet library and model and the service for your user; run it again to
+upgrade. Manual (developer) install: `pip install -e .` in a venv, then `taccuino setup --download --service`.
 
 `setup` takes the meeting language from the system (`--language it|en|…` to change it) and downloads the Parakeet
 library prebuilt for your CPU from this repo's releases (built by GitHub Actions from whisper.cpp + our patch).

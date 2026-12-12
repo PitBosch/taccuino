@@ -26,7 +26,7 @@ the parts derived from it.
 
 | package | license | source |
 |---|---|---|
-| openvino-genai | Apache-2.0 | [github.com/openvinotoolkit/openvino.genai](https://github.com/openvinotoolkit/openvino.genai/blob/master/LICENSE) |
+| openvino-genai (optional extra `whisper`) | Apache-2.0 | [github.com/openvinotoolkit/openvino.genai](https://github.com/openvinotoolkit/openvino.genai/blob/master/LICENSE) |
 | openvino (dependency of openvino-genai) | Apache-2.0 (ships its own third-party list, `licensing/runtime-third-party-programs.txt`) | [github.com/openvinotoolkit/openvino](https://github.com/openvinotoolkit/openvino/blob/master/LICENSE) |
 | openvino-tokenizers, openvino-telemetry (dependencies of openvino-genai) | Apache-2.0 | [github.com/openvinotoolkit/openvino_tokenizers](https://github.com/openvinotoolkit/openvino_tokenizers), PyPI metadata |
 | sherpa-onnx (and sherpa-onnx-core) | Apache-2.0 | [github.com/k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE) |
@@ -35,6 +35,15 @@ the parts derived from it.
 | numpy | BSD-3-Clause (plus 0BSD, MIT, Zlib, CC0-1.0 for bundled parts) | [github.com/numpy/numpy](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | prompt_toolkit | BSD-3-Clause | [github.com/prompt-toolkit/python-prompt-toolkit](https://github.com/prompt-toolkit/python-prompt-toolkit/blob/main/LICENSE) |
 | soundcard (Windows only) | BSD-3-Clause | [github.com/bastibe/SoundCard](https://github.com/bastibe/SoundCard/blob/master/LICENSE) |
+
+## ffmpeg (downloaded on the user's machine by the Windows installer)
+
+Taccuino calls `ffmpeg` and `ffprobe` as external programs. `install.ps1` downloads, on the user's machine and only if
+there is no ffmpeg in PATH, a portable **LGPL** build from the [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)
+releases into `%LOCALAPPDATA%\taccuino\ffmpeg`, after checking its SHA-256 against the `checksums.sha256` published
+next to it, together with the license file of the archive. FFmpeg is licensed under the LGPL 2.1 or later
+([ffmpeg.org/legal.html](https://ffmpeg.org/legal.html)); it is not part of this repository or of our releases. On Linux
+`install.sh` does not download it: it tells the user to install it with the distribution's package manager.
 
 ## Models (downloaded by the user at setup time)
 

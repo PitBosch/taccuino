@@ -176,8 +176,8 @@ def whisper_install_hint() -> str:
     """The exact command that installs the `whisper` extra in the way Taccuino itself was installed."""
     if (Path(sys.prefix) / "uv-receipt.toml").exists():  # installed by install.sh / install.ps1 (uv tool)
         if platforms.IS_WIN:
-            return (f'powershell -ExecutionPolicy ByPass -c "$env:TACCUINO_WHISPER=1; '
-                    f'irm {INSTALL_URL}.ps1 | iex"')
+            return (f'$env:TACCUINO_WHISPER = 1; powershell -ExecutionPolicy ByPass -c '
+                    f'"irm {INSTALL_URL}.ps1 | iex"')
         return f"curl -LsSf {INSTALL_URL}.sh | TACCUINO_WHISPER=1 sh"
     return 'pip install "taccuino[whisper]"  (from a checkout: pip install -e ".[whisper]")'
 

@@ -1,0 +1,82 @@
+# Runs the one-line installers (install.sh / install.ps1) on clean runners, from the pushed commit: they install
+# Taccuino with uv from the GitHub source archive of this very commit, download the Parakeet library and model,
+# then `taccuino doctor` and `taccuino --help` must work. No service is registered on the runners.
+name: installers
+on:
+  push:
+    paths: [install.sh, install.ps1, pyproject.toml, setup.py, taccuino/**, native/**, .github/workflows/install.yml]
+  pull_request:
+    paths: [install.sh, install.ps1, pyproject.toml, setup.py, taccuino/**, native/**, .github/workflows/install.yml]
+  workflow_dispatch:
+
+env:
+  REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  REF: ${{ github.event.pull_request.head.sha || github.sha }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: ShellCheck
+        run: shellcheck install.sh
+      - name: ffmpeg (the installer only tells you to install it)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            if sh install.sh --no-service --no-download; then echo "unexpected success without ffmpeg"; exit 1; fi
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+      - name: Install (library and model downloaded, no service)
+        run: TACCUINO_REPO="$REPO" TACCUINO_REF="$REF" sh install.sh --no-service
+      - name: Upgrade by running it again
+        run: TACCUINO_REPO="$REPO" TACCUINO_REF="$REF" sh install.sh --no-service --no-download
+      - name: doctor and --help
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          taccuino --help
+          taccuino doctor | tee doctor.txt || true
+          grep -q '^✓ ffmpeg' doctor.txt
+          grep -q '^✓ native library' doctor.txt
+          grep -q '^✓ model' doctor.txt
+      - name: Whisper extra is optional
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          if taccuino devices; then echo "devices should need the whisper extra"; exit 1; fi
+          TACCUINO_REPO="$REPO" TACCUINO_REF="$REF" sh install.sh --no-service --no-download --whisper
+          taccuino devices
+      - name: Uninstall
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          sh install.sh --uninstall
+          ! command -v taccuino
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install with Windows PowerShell 5.1 (ffmpeg hidden from PATH, so the portable copy is downloaded)
+        shell: powershell
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
+          & .\install.ps1 -Repo $env:REPO -Ref $env:REF -NoService
+      - name: Upgrade by running it again
+        shell: powershell
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
+          & .\install.ps1 -Repo $env:REPO -Ref $env:REF -NoService -NoDownload
+      - name: doctor and --help
+        shell: powershell
+        run: |
+          $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
+          $env:Path = "$HOME\.local\bin;$env:Path"
+          taccuino --help
+          taccuino doctor 2>&1 | Tee-Object -FilePath doctor.txt
+          $d = Get-Content doctor.txt -Raw
+          if ($d -notmatch 'taccuino\\ffmpeg\\ffmpeg\.exe') { throw 'taccuino did not find the portable ffmpeg' }
+          if ($d -notmatch 'native library \(whisper\.cpp\): .*taccuino-asr\.dll') { throw 'native library missing' }
+          if ($d -notmatch 'downloaded') { throw 'model missing' }
+      - name: Uninstall
+        shell: powershell
+        run: |
+          & .\install.ps1 -Uninstall
+          if (Test-Path "$env:LOCALAPPDATA\taccuino\ffmpeg") { throw 'ffmpeg copy not removed' }
