@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -18,11 +19,29 @@ def harness_exe_names(name: str) -> list[str]:
     return [f"{name}.exe", f"{name}.cmd", f"{name}.bat"]
 
 
-ffmpeg_hint = "winget install Gyan.FFmpeg"
+ffmpeg_hint = "winget install Gyan.FFmpeg, or re-run the Taccuino installer (it downloads a portable ffmpeg)"
 native_lib_name = "taccuino-asr.dll"  # Parakeet library (downloaded or built)
 build_hint = ("winget install Git.Git Kitware.CMake Microsoft.VisualStudio.2022.BuildTools "
               "(with the \"Desktop development with C++\" workload)")
 native_platform = "windows-x64"  # name of the prebuilt native library in the GitHub releases
+
+
+def bundled_ffmpeg_dir() -> Path:
+    """Where install.ps1 puts a portable ffmpeg when the system has none (ffmpeg.exe and ffprobe.exe directly inside)."""
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "taccuino" / "ffmpeg"
+
+
+def use_bundled_ffmpeg() -> bool:
+    """If ffmpeg is not in PATH but the installer's copy exists, add it to PATH of THIS process (and so of the
+    ffmpeg/ffprobe children). The system and user PATH are never edited. True if the bundled copy is now used."""
+    d = bundled_ffmpeg_dir()
+    if shutil.which("ffmpeg") or not (d / "ffmpeg.exe").is_file():
+        return False
+    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
+use_bundled_ffmpeg()
 
 
 def cpu_simd() -> str:

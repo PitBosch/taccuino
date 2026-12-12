@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -162,6 +163,35 @@ def is_whisper_cpp(repo_id: str) -> bool:
 def is_native(repo_id: str) -> bool:
     """Models run by the native library built with `taccuino parakeet-build` (Parakeet or Whisper on the CPU)."""
     return is_parakeet(repo_id) or is_whisper_cpp(repo_id)
+
+
+INSTALL_URL = "https://raw.githubusercontent.com/PitBosch/taccuino/master/install"
+
+
+def whisper_available() -> bool:
+    """True if the optional `whisper` extra (OpenVINO GenAI) is installed."""
+    import importlib.util
+    try:
+        return all(importlib.util.find_spec(m) for m in ("openvino", "openvino_genai"))
+    except (ImportError, ValueError):
+        return False
+
+
+def whisper_install_hint() -> str:
+    """The exact command that installs the `whisper` extra in the way Taccuino itself was installed."""
+    if (Path(sys.prefix) / "uv-receipt.toml").exists():  # installed by install.sh / install.ps1 (uv tool)
+        if platforms.IS_WIN:
+            return (f'$env:TACCUINO_WHISPER = 1; powershell -ExecutionPolicy ByPass -c '
+                    f'"irm {INSTALL_URL}.ps1 | iex"')
+        return f"curl -LsSf {INSTALL_URL}.sh | TACCUINO_WHISPER=1 sh"
+    return 'pip install "taccuino[whisper]"  (from a checkout: pip install -e ".[whisper]")'
+
+
+def require_whisper(what: str = "This") -> None:
+    """Exits with a clear message when the `whisper` extra is missing."""
+    if not whisper_available():
+        raise SystemExit(f"{what} needs OpenVINO (Whisper on Intel GPU/NPU/CPU), which is not installed by default "
+                         f"(it is several hundred MB).\nInstall the whisper extra: {whisper_install_hint()}")
 
 
 def model_path(repo_id: str) -> Path:

@@ -19,7 +19,45 @@ of RAM and leaves the GPU to Teams.
 
 Code: `taccuino/platforms/windows/`.
 
-## Installation (PowerShell)
+## Installation (PowerShell, no administrator rights)
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
+```
+
+One command, per user, nothing needs administrator rights, git or a compiler. It:
+
+1. installs [uv](https://docs.astral.sh/uv/) for your user if missing (official installer);
+2. installs Taccuino with `uv tool install` from a GitHub source archive, with its own Python 3.12 (your Python is not
+   touched);
+3. if `ffmpeg`/`ffprobe` are not in PATH, downloads a portable build (BtbN/FFmpeg-Builds, checksum verified) into
+   `%LOCALAPPDATA%\taccuino\ffmpeg`; Taccuino looks there by itself, your PATH is not changed;
+4. sets `PYTHONUTF8=1` for your user;
+5. runs `taccuino setup --yes --download --service`: Parakeet library and model, task at login.
+
+Open a new PowerShell afterwards and run `taccuino doctor`. Running the command again upgrades.
+
+Options (through the one-liner, as environment variables set in the same PowerShell before it): `TACCUINO_REF` (branch, tag or commit), `TACCUINO_NO_SERVICE=1`,
+`TACCUINO_NO_DOWNLOAD=1`, `TACCUINO_WHISPER=1` (adds OpenVINO, see below). Example without the service, from a tag:
+
+```powershell
+$env:TACCUINO_REF = 'v0.2.0'; $env:TACCUINO_NO_SERVICE = 1
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
+```
+
+To remove it (data, models and notes are kept):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1))) -Uninstall"
+```
+
+Behind a company proxy the installer uses the Windows proxy settings (and `UV_NATIVE_TLS=1`, so uv trusts the Windows
+certificate store). If your antivirus or policy blocks `github.com`, `astral.sh` or `pypi.org`, use the manual install.
+
+**Whisper on the Intel GPU/NPU** needs OpenVINO (several hundred MB), which is an optional extra:
+`$env:TACCUINO_WHISPER = 1` followed by the one-liner above, then `taccuino setup --profile xe --download`.
+
+### Manual / developer install
 
 ```powershell
 winget install Python.Python.3.12        # or from python.org, with "tcl/tk" (needed by the captions)
@@ -29,14 +67,13 @@ setx PYTHONUTF8 1                        # once: files and notes in UTF-8 (accen
 # reopen the terminal, then:
 git clone https://github.com/PitBosch/taccuino; cd taccuino
 py -3.12 -m venv .venv
-.venv\Scripts\pip install -e .
+.venv\Scripts\pip install -e .             # add ".[whisper]" for Whisper (OpenVINO)
 .venv\Scripts\taccuino doctor            # all ✓ except model, library and daemon (fixed by the next step)
 .venv\Scripts\taccuino setup --download --service
 .venv\Scripts\taccuino status
 ```
 
-To use Whisper on the GPU instead: `.venv\Scripts\taccuino setup --profile xe --download` (no compiler needed).
-The Parakeet library is downloaded prebuilt. To build it yourself (`taccuino parakeet-build`): `winget install
+To build the Parakeet library yourself instead of downloading it (`taccuino parakeet-build`): `winget install
 Kitware.CMake Microsoft.VisualStudio.2022.BuildTools` with the "Desktop development with C++" workload.
 If `taccuino parakeet-build` says the file is in use, Taccuino still has the old library loaded: the new one is
 installed anyway, restart with `taccuino quit` and `taccuino install-service`.
@@ -44,7 +81,7 @@ installed anyway, restart with `taccuino quit` and `taccuino install-service`.
 Requirements: see [Requirements](../../README.md#requirements) (in short: a logged-in Claude Code, `claude -p "hello"`
 must answer; for Whisper, up-to-date Intel graphics drivers for the GPU and the Intel NPU driver for the NPU).
 
-To have `taccuino` in any PowerShell, add to the profile (PowerShell 7: `$PROFILE`; Windows PowerShell 5.1 has a
+With the manual install, to have `taccuino` in any PowerShell, add to the profile (PowerShell 7: `$PROFILE`; Windows PowerShell 5.1 has a
 different profile, `Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1`):
 
 ```powershell

@@ -18,12 +18,31 @@ Code: `taccuino/platforms/linux/`.
 ## Installation
 
 ```bash
+curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh
+```
+
+Per user: no sudo, git or compiler. It installs [uv](https://docs.astral.sh/uv/) if missing, then Taccuino with
+`uv tool install` from a GitHub source archive with its own Python 3.12, and runs
+`taccuino setup --yes --download --service` (Parakeet library and model, systemd user service).
+`ffmpeg` is the one thing it cannot install without sudo: if it is missing the script prints the command for your
+distribution (`sudo apt install ffmpeg`, `sudo dnf install ffmpeg-free`, `sudo pacman -S ffmpeg`) and stops; run it and
+run the installer again. It also warns if PipeWire tools (`pw-dump`, `pactl`) are missing. Running it again upgrades.
+
+Options, as flags (`... | sh -s -- --no-service`) or environment variables: `--ref REF` / `TACCUINO_REF` (branch, tag,
+commit), `--no-service` / `TACCUINO_NO_SERVICE=1`, `--no-download` / `TACCUINO_NO_DOWNLOAD=1`, `--whisper` /
+`TACCUINO_WHISPER=1` (adds OpenVINO, several hundred MB, only for Whisper on an Intel GPU/NPU). To remove it (data and
+notes are kept): `curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh -s -- --uninstall`.
+
+Check with `taccuino doctor`; log: `journalctl --user -u taccuino -f`.
+
+### Manual / developer install
+
+```bash
 sudo apt install git ffmpeg python3-venv        # (cmake and g++ only to build the Parakeet library yourself)
 git clone https://github.com/PitBosch/taccuino && cd taccuino
-python3 -m venv .venv && .venv/bin/pip install -e .
+python3 -m venv .venv && .venv/bin/pip install -e .      # add ".[whisper]" for Whisper (OpenVINO)
 .venv/bin/taccuino doctor                       # what is missing
 .venv/bin/taccuino setup --download --service   # Parakeet: downloads library and model, systemd service
-journalctl --user -u taccuino -f                # log
 ```
 
 Requirements: see [Requirements](../../README.md#requirements) (in short: PipeWire with pipewire-pulse, ffmpeg, a

@@ -24,6 +24,26 @@ class Interface(unittest.TestCase):
         self.assertEqual(linux.command("claude.cmd", "-p"), ["claude.cmd", "-p"])
 
 
+class BundledFfmpeg(unittest.TestCase):
+    def test_added_to_path_only_when_ffmpeg_is_missing(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from taccuino.platforms.windows import system
+        with tempfile.TemporaryDirectory() as d:
+            ff = Path(d) / "taccuino" / "ffmpeg"
+            ff.mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": d, "PATH": "/nowhere"}):
+                self.assertFalse(system.use_bundled_ffmpeg())  # no ffmpeg.exe there yet
+                (ff / "ffmpeg.exe").write_text("")
+                with mock.patch.object(system.shutil, "which", return_value="C:/sys/ffmpeg.exe"):
+                    self.assertFalse(system.use_bundled_ffmpeg())  # the system one wins
+                with mock.patch.object(system.shutil, "which", return_value=None):
+                    self.assertTrue(system.use_bundled_ffmpeg())
+                    self.assertTrue(os.environ["PATH"].startswith(str(ff)))
+
+
 class WindowsDetect(unittest.TestCase):
     def test_only_apps_in_use_and_not_ignored(self):
         entries = [("MSTeams_8wekyb3d8bbwe", False, 5, 0),                                # in use
