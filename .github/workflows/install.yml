@@ -74,6 +74,7 @@ jobs:
           $ErrorActionPreference = 'Continue'   # PowerShell 5.1 turns any stderr line of a native command into an error
           taccuino doctor 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath doctor.txt
           $ErrorActionPreference = 'Stop'
+          $global:LASTEXITCODE = 0   # doctor exits 1 here because no harness is installed on the runner: checked below
           $d = Get-Content doctor.txt -Raw
           if ($d -notmatch 'taccuino\\ffmpeg\\ffmpeg\.exe') { throw 'taccuino did not find the portable ffmpeg' }
           if ($d -notmatch 'native library \(whisper\.cpp\): .*taccuino-asr\.dll') { throw 'native library missing' }

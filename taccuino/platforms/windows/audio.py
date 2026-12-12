@@ -216,6 +216,13 @@ class Recorder:
 
 
 def list_devices() -> str:
+    try:
+        return _list_devices()
+    except Exception as e:  # noqa: BLE001 - e.g. no audio endpoint at all (VMs, CI): Error 0x80070490
+        return f"Audio devices: none found ({e}). Taccuino needs a microphone and an output device to record."
+
+
+def _list_devices() -> str:
     import soundcard as sc
     rows = ["Microphones:"]
     dm, ds = sc.default_microphone(), sc.default_speaker()

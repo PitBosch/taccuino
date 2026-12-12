@@ -102,3 +102,14 @@ class LinuxDetect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoAudioDevices(unittest.TestCase):
+    def test_windows_listing_survives_a_machine_without_audio(self):
+        # real case (CI windows-latest, also VMs): soundcard raised "Error 0x80070490" and taccuino doctor crashed
+        import types
+        from unittest import mock
+        from taccuino.platforms.windows import audio
+        broken = types.SimpleNamespace(default_microphone=mock.Mock(side_effect=RuntimeError("Error 0x80070490")))
+        with mock.patch.dict(sys.modules, {"soundcard": broken}):
+            self.assertIn("none found", audio.list_devices())
