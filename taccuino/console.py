@@ -92,7 +92,7 @@ class Console:
             return [Line(**d) for d in json.loads((mdir / "transcript.json").read_text())], mdir, False
         lt = self._lt(mdir)
         with self.lock:
-            if lt.asr is None:
+            if lt.asr is None and not lt.driver_alive():  # with a live worker running nothing is loaded here
                 self.info("loading the transcription model …")
             lt.update(final=not recording)
         return lt.clean_lines(), mdir, recording
