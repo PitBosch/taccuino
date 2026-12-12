@@ -143,15 +143,47 @@ Taccuino **never plays any sound**. Notes are written in the language spoken in 
 
 ## Your harness, your model
 
+The notes are written by a coding-agent CLI run headless, read-only (no shell, no file writes, no web).
+
+> **Already have Claude Code, Codex, Gemini CLI or opencode installed and logged in? There is nothing to do.** The
+> installer runs `taccuino setup`, which finds it and uses it (Claude Code first if you have several).
+> `taccuino doctor` shows which one and its version.
+
+No harness yet? Install and log in to one, then let Taccuino pick it up:
+
+```bash
+taccuino setup          # detects the installed harnesses and picks one
+```
+
+To choose a specific one:
+
+```bash
+taccuino setup --llm claude     # Claude Code, Haiku (the default)
+taccuino setup --llm codex      # OpenAI Codex CLI, the model configured in Codex
+taccuino setup --llm gemini     # Google Gemini CLI, flash
+taccuino setup --llm opencode   # opencode, the model configured in opencode
+
+taccuino config llm_model <model>   # optional: another model for that harness
+```
+
+Or **100% local**, with any command that reads the prompt on stdin and prints the answer, e.g. a small model in
+[Ollama](https://ollama.com) (it needs RAM and is slow on a laptop CPU, so it suits machines with memory to spare):
+
+```bash
+taccuino config llm custom
+taccuino config llm_command '["ollama", "run", "--nowordwrap", "--hidethinking", "llama3.2:3b"]'
+```
+
 | `llm` | runs | default model |
 |---|---|---|
 | `claude` (default) | `claude -p`, no shell/write/web tools | Haiku |
 | `codex` | `codex exec --sandbox read-only` | the one configured in Codex |
 | `gemini` | `gemini -p --approval-mode plan` | flash |
 | `opencode` | `opencode run --agent plan`, edit/bash/web denied | the one configured in opencode |
-| `custom` | any command: prompt on stdin, answer on stdout (a local LLM too) | yours |
+| `custom` | any command: prompt on stdin, answer on stdout | yours |
 
-`taccuino setup` finds the harness you have installed; change it with `taccuino setup --llm codex`. Details:
+Without any harness transcription still works, there are just no notes. Only Claude Code can look inside your notes
+archive to choose the folder (the others get the list of folders) and file Jira tasks. Details:
 [docs/reference.md](docs/reference.md#harness). Your notes are plain Markdown files, so your agent can already read
 and search them: no MCP server needed.
 
