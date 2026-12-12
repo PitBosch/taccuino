@@ -4,132 +4,233 @@
 
 <h1 align="center">Taccuino</h1>
 
-<p align="center"><a href="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml"><img src="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml/badge.svg" alt="tests"></a></p>
+<p align="center"><b>The meeting recorder for the laptop IT gave you.</b><br>
+Always on, no bot in the call, live transcript on the CPU in under 300 MB of RAM,<br>
+Markdown notes written by the coding agent you already use.</p>
 
-An **always-on** meeting recorder, inspired by Granola, with **no bots** joining the call.
-It runs on **Windows** and **Linux** and transcribes locally with one of two engines:
-- **Parakeet** on the CPU (whisper.cpp), the default: about 230 MB of RAM, faster than Whisper on the GPU, and on
-  real calls its transcript is as good;
-- **Whisper** large-v3-turbo on an Intel GPU (OpenVINO), the alternative: ~1–2 GB of RAM.
+<p align="center">
+<a href="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml"><img src="https://github.com/PitBosch/taccuino/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+<a href="https://github.com/PitBosch/taccuino/actions/workflows/install.yml"><img src="https://github.com/PitBosch/taccuino/actions/workflows/install.yml/badge.svg" alt="installers"></a>
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational" alt="Windows | Linux">
+<img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
+</p>
 
-Haiku, through Claude Code by default (`claude -p --model haiku`; other harnesses: see [Harness](docs/reference.md#harness)), reviews the text with your vocabulary and writes the notes.
+<p align="center"><img src="docs/assets/demo.gif" width="900" alt="Taccuino demo: a Teams call starts, the live transcript streams in the console, questions and notes are typed in the bar, the Markdown note is filed into the right folder"></p>
 
-1. A service keeps listening. When an app (Teams, Meet, Zoom, Slack…) opens the microphone, it records
-   **microphone + system audio** on two channels. When the app releases it, recording stops.
-2. **During the call** it transcribes in streaming and, every 15 minutes, Haiku corrects the text and adds notes.
-   Remote people are told apart by their voice ("Call A", "Call B", …) and Haiku names them when it becomes clear.
-3. **At the end of the call** Haiku writes the final note (summary, decisions, actions, participants), picks the title
-   and the **subfolder** by looking at what is already in the archive (and says why), and saves it as Markdown.
+**Teams is open? It's recording.** Taccuino is a tiny background service: when any app (Teams, Meet, Zoom, Slack…)
+opens the microphone, it records **your mic and the call audio**, transcribes it **live on the CPU**, and when the
+call ends your coding agent (**Claude Code, Codex, Gemini CLI, opencode** or any command) writes a Markdown note
+(summary, decisions, action items) and files it in the right folder of your **Obsidian** vault or any notes folder.
 
-> Taccuino **never plays any sound**: it only records. The audio stays on the PC; only text goes to the cloud,
-> sent to Claude through Claude Code.
+**No Electron. No bundled Chromium. No account, no telemetry.** Your meeting recorder shouldn't need more RAM than
+the meeting app it's recording.
 
-Haiku writes the notes in the language spoken in the meeting; the program itself (commands, logs) is in English.
+> *Taccuino* (ta-KWEE-no) is Italian for "notebook".
 
+## Install
+
+```powershell
+# Windows: PowerShell, no administrator rights, no Python or compiler needed
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
 ```
- microphone ─┐                         ┌─ L: you + people in the room ─┐
-             ├─ audio.flac (stereo) ───┤                               ├─ Parakeet/Whisper ─▶ live.jsonl ─▶ Haiku ─▶ note .md
- system    ──┘    (during the call)    └─ R: remote participants     ─┘
+
+```bash
+# Linux (PipeWire)
+curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh
 ```
+
+The script ([install.ps1](install.ps1), [install.sh](install.sh): read it first if you like) installs
+[uv](https://github.com/astral-sh/uv) and a private Python for your user, Taccuino, the transcription model and its
+prebuilt library, ffmpeg if missing (portable copy on Windows), and a service that starts at login. Run it again to
+upgrade; `-Uninstall` / `--uninstall` removes it and keeps your notes. Details:
+[Windows](docs/windows/README.md) · [Linux](docs/linux/README.md) · have your agent do it: open Claude Code in the repo
+and say *"follow claude_install.md"*.
+
+Then: `taccuino doctor` checks everything, `taccuino` opens the console on the meeting in progress.
+
+## Built for weak work laptops
+
+The typical corporate laptop: an integrated GPU, 16 GB of RAM already eaten by Teams, Outlook, Chrome and the
+antivirus, no admin rights. Taccuino is designed for that machine.
+
+**Measured** (i5-1145G7, Iris Xe, 16 GB; sum of all Taccuino processes, PSS sampled every 0.5 s):
+
+| what Taccuino is doing | RAM |
+|---|---|
+| waiting for a call (all day) | **25 MB** |
+| live transcription during the call | **~190 MB** typical, **305 MB** peak |
+| writing the note at the end (your harness runs for a few seconds) | ~130 MB, then gone |
+
+No GPU needed: it stays free for Teams, which uses it for video.
+
+### Compared with an Electron app with a local LLM
+
+[Yogurt](https://github.com/FrigadeHQ/yogurt) is a nice open-source, Electron-based Granola alternative that runs
+everything locally, including the LLM for the notes. Its README asks for **at least 8 GB of memory** and says that
+on a computer too slow to transcribe live, it transcribes after the meeting ends. Rough RAM for that kind of stack
+(**an estimate, not a measurement of Yogurt**):
+
+| | Taccuino (measured) | Electron + local LLM (estimate) |
+|---|---|---|
+| app shell | none (a 25 MB service) | Electron: ~200–400 MB (Chromium + Node processes) |
+| live transcription (same model: Parakeet TDT 0.6B v3 on whisper.cpp) | **~190–305 MB**: weights read from disk | **~590 MB**: whole model in RAM (we measured Parakeet q4 loaded the stock way: 587 MB) |
+| notes | your coding agent, ~130 MB for a few seconds | a 3B model in 4-bit: ~2 GB of weights + ~0.3–0.5 GB of context ≈ **2.5 GB** |
+| **total, during the call** | **≈ 0.2–0.3 GB** | **≈ 0.8–1 GB** |
+| **total, while writing notes** | **≈ 0.3 GB** | **≈ 3.3–3.5 GB** |
+
+The trade-off is real: Yogurt keeps the notes 100% local, Taccuino sends the transcript text to the model behind
+your coding agent. If your laptop has RAM to spare and you want no cloud at all, use Yogurt. If it doesn't, or you
+already live in Claude Code / Codex and Obsidian, Taccuino is for you.
+
+### How it stays under 300 MB
+
+- **Encoder weights streamed from disk.** Our patch to whisper.cpp ([`native/`](native/)) keeps the large matrices of
+  the encoder on the SSD and reads them layer by layer, while the previous layer is being computed: only two layer
+  slots (~14 MB each) are in RAM, and the reads hide behind the computation. Same model, same 30 s of audio:
+  **587 MB → 305 MB**.
+- **Parakeet TDT 0.6B v3**, 4-bit (NVIDIA, 25 European languages): faster than Whisper on the GPU (live latency
+  1.6 s vs 2.3 s) and, on real Teams calls, about as accurate (median WER 11.9% vs 10.6% on clean recordings).
+- **One model in RAM at a time**, nothing else resident: no browser engine, no local LLM.
+- **Prebuilt library** for AVX2 and AVX512 CPUs, built by GitHub Actions from whisper.cpp + the patch, SHA-256
+  checked: no compiler on your machine.
+
+We got there by benchmarking every option we could think of against a target of "Whisper-like quality, live, under
+500 MB" (Italian real calls, i5-1145G7):
+
+| approach | peak RAM | live? | outcome |
+|---|---|---|---|
+| Whisper large-v3-turbo int8, Intel GPU (OpenVINO): where we started | 1609 MB | yes | accurate, but RAM-hungry and competes with Teams for the GPU |
+| Whisper turbo, int4 / dropped int8 weights | 949–1198 MB | yes | lost accuracy, still too big |
+| Whisper turbo, encoder split in 8 slices loaded one at a time | 392 MB | no | fits, but only after the call |
+| Whisper turbo on whisper.cpp with our layer streaming | ~500 MB | no | 17–60 s per 30 s window on a laptop CPU |
+| Parakeet q4, whole model in RAM | 587 MB | yes | good, still over target |
+| **Parakeet q4 with our layer streaming** | **305 MB** | **yes** | **the default** |
+
+Full numbers and methodology: [docs/reference.md](docs/reference.md#models).
+
+### Does squeezing it cost accuracy?
+
+Not measurably on clean English. Our build (4-bit, weights streamed from disk, exactly as Taccuino runs it on the
+CPU) against NVIDIA's published numbers for the full-precision model:
+
+| English test set (200 random utterances each) | Taccuino's Parakeet | full precision (NVIDIA) |
+|---|---|---|
+| LibriSpeech test-clean | **1.81%** WER | 1.93% |
+| LibriSpeech test-other | **3.74%** WER | 3.59% |
+| FLEURS en_us | 6.61% WER | 4.85% |
+
+0.8 s per utterance on a laptop CPU (RTF 0.08–0.13), peak RSS 300–335 MB. With ~4k words per set the differences on
+LibriSpeech are within noise (±0.3 points). The FLEURS gap is partly the test: its references often miss words that
+are audibly spoken, which count as errors; the rest are mostly proper nouns (that is what `Vocabulary.md` is for).
+Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), full test sets.
+
+## What it does
+
+1. **Always on.** A service notices when an app opens the microphone and records mic + system audio on two channels;
+   it stops when the app lets go. Manual recording for in-person meetings: `taccuino start`.
+2. **Live transcript** in the console, with remote voices told apart ("Call A", "Call B") and named when it becomes
+   clear who is who. Every 15 minutes the agent cleans up the text with your vocabulary and adds notes.
+3. **Type in the bar during the call**: ask a question (*"what did Sam say about the crashes?"*), `r` for a recap of
+   the last minutes, `n` + a note for the secretary.
+4. **At the end**, the agent writes the note (summary, decisions, actions, participants), picks the title and the
+   **folder** by looking at what is already in your archive, and saves it as Markdown.
+5. **Your vocabulary**: names, projects and jargon from a `Vocabulary.md` in your vault boost both the transcription
+   and the notes.
+6. **Pause and skip**: `taccuino pause 1h`, `taccuino skip` (deletes the current recording and ignores this call). On
+   Windows a tray icon shows the state (green listening, red recording, amber paused) with the same actions.
+
+Taccuino **never plays any sound**. Notes are written in the language spoken in the meeting.
+
+## Your harness, your model
+
+The notes are written by a coding-agent CLI run headless, read-only (no shell, no file writes, no web).
+
+> **Already have Claude Code, Codex, Gemini CLI or opencode installed and logged in? There is nothing to do.** The
+> installer runs `taccuino setup`, which finds it and uses it (Claude Code first if you have several).
+> `taccuino doctor` shows which one and its version.
+
+No harness yet? Install and log in to one, then let Taccuino pick it up:
+
+```bash
+taccuino setup          # detects the installed harnesses and picks one
+```
+
+To choose a specific one:
+
+```bash
+taccuino setup --llm claude     # Claude Code, Haiku (the default)
+taccuino setup --llm codex      # OpenAI Codex CLI, the model configured in Codex
+taccuino setup --llm gemini     # Google Gemini CLI, flash
+taccuino setup --llm opencode   # opencode, the model configured in opencode
+
+taccuino config llm_model <model>   # optional: another model for that harness
+```
+
+Or **100% local**, with any command that reads the prompt on stdin and prints the answer, e.g. a small model in
+[Ollama](https://ollama.com) (it needs RAM and is slow on a laptop CPU, so it suits machines with memory to spare):
+
+```bash
+taccuino config llm custom
+taccuino config llm_command '["ollama", "run", "--nowordwrap", "--hidethinking", "llama3.2:3b"]'
+```
+
+| `llm` | runs | default model |
+|---|---|---|
+| `claude` (default) | `claude -p`, no shell/write/web tools | Haiku |
+| `codex` | `codex exec --sandbox read-only` | the one configured in Codex |
+| `gemini` | `gemini -p --approval-mode plan` | flash |
+| `opencode` | `opencode run --agent plan`, edit/bash/web denied | the one configured in opencode |
+| `custom` | any command: prompt on stdin, answer on stdout | yours |
+
+Without any harness transcription still works, there are just no notes. Only Claude Code can look inside your notes
+archive to choose the folder (the others get the list of folders) and file Jira tasks. Details:
+[docs/reference.md](docs/reference.md#harness). Your notes are plain Markdown files, so your agent can already read
+and search them: no MCP server needed.
+
+## Daily use
+
+```bash
+taccuino status                     # listening / recording / paused
+taccuino                            # console: live transcript, questions, recap, notes
+taccuino start "1:1 with Alex"      # manual recording (in-person meeting)
+taccuino split                      # back-to-back calls: close this meeting, open a new one
+taccuino pause 1h | resume | skip   # see above
+taccuino process call.mp4           # notes from an existing audio/video file
+```
+
+Notes go to `output_dir` (default `Documents/Taccuino`; your Obsidian vault works great). All commands and settings:
+[docs/reference.md](docs/reference.md).
+
+## Recording, consent and work computers
+
+Taccuino records **everyone in the call**, automatically. This is not legal advice, but:
+
+- in many places recording a conversation requires the consent of all participants (or some of them), and in the EU
+  the GDPR applies to recordings and transcripts of identifiable people;
+- **you** are responsible for telling the participants and for following the law and your **employer's policies**:
+  an always-on recorder may not be allowed on your work laptop, and some corporate security tools may flag a
+  background service that captures the microphone. Ask first;
+- when a call must not be recorded: `taccuino skip`, `taccuino pause`, or `taccuino config auto_detect false`.
+
+What stays where: the **audio** never leaves your PC (`<data>/meetings/`, deleted after `keep_audio_days`); the
+**transcript text** (with your vocabulary and questions) goes to the model behind your harness (Anthropic, OpenAI,
+Google… under your account's terms, or nowhere with a local `custom` command). Taccuino downloads models from Hugging
+Face and its library and ffmpeg from GitHub, and nothing else. See [docs/reference.md](docs/reference.md#data) and
+[SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-| what | details |
-|---|---|
-| operating system | Windows 10/11 (tested on Windows 11), or Linux with PipeWire (and pipewire-pulse) |
-| Python | ≥ 3.10 (3.12 recommended) |
-| **A coding-agent harness** | Claude Code (default, Haiku), Codex CLI, Gemini CLI, opencode or a custom command, installed and **logged in** (`claude -p "hello"` must answer); see [Harness](docs/reference.md#harness). **Without one no notes, titles, folder choice or corrections are produced**: transcription still works, locally. Jira needs Claude Code |
-| ffmpeg | `ffmpeg` and `ffprobe` in the PATH (external program, not bundled) |
-| CPU (Parakeet, the default) | x86-64 with AVX2 (AVX512 is faster) |
-| RAM and disk | Parakeet: ~230 MB of RAM live (peak ~370 MB on the final note), ~340 MB on disk. Whisper turbo int8: ~1–2 GB of RAM, ~830 MB on disk |
-| compiler | **not needed**: the Parakeet library is downloaded prebuilt. Only if that is not possible (no AVX2, offline) `setup` builds it, and then it needs git, cmake and a C++ compiler (g++ on Linux, Visual Studio Build Tools on Windows) |
-| optional, for Whisper | Intel GPU drivers (profile `xe`) or the Intel NPU driver (profile `npu`) |
+Windows 10/11 or Linux with PipeWire · x86-64 CPU with AVX2 · under 1 GB of disk (Python, model, library) · a harness logged in for the notes
+(without one, transcription still works). Optional: Whisper on an Intel GPU/NPU (`taccuino setup --profile xe`,
+installs OpenVINO). macOS: [help wanted](https://github.com/PitBosch/taccuino/issues/3).
 
-Figures measured on an i5-1145G7, see [docs/reference.md](docs/reference.md#models). The installation guides for
-[Windows](docs/windows/README.md) and [Linux](docs/linux/README.md) list the commands that install these.
+## Contributing
 
-## Where to start
-
-| I want to… | go to |
-|---|---|
-| install it **on Windows** | [docs/windows/README.md](docs/windows/README.md) |
-| install it **on Linux** | [docs/linux/README.md](docs/linux/README.md) |
-| have **Claude Code** install it | open Claude Code in the repo folder and type: *"follow claude_install.md"* |
-| understand commands, settings, vocabularies, models | [docs/reference.md](docs/reference.md) |
-| work on the code | [CLAUDE.md](CLAUDE.md) |
-
-## In short
-
-```bash
-# Windows (PowerShell, no administrator rights)
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"
-# Linux
-curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh
-
-taccuino doctor           # checks requirements: ffmpeg, Claude Code, RAM, model, audio
-taccuino                  # console on the meeting in progress (or the last one)
-```
-
-The installer sets up Python, Taccuino, the Parakeet library and model and the service for your user; run it again to
-upgrade. Manual (developer) install: `pip install -e .` in a venv, then `taccuino setup --download --service`.
-
-`setup` takes the meeting language from the system (`--language it|en|…` to change it) and downloads the Parakeet
-library prebuilt for your CPU from this repo's releases (built by GitHub Actions from whisper.cpp + our patch).
-To use Whisper on an Intel GPU instead: `taccuino setup --profile xe --download`. Whisper on the CPU with the
-encoder read from the SSD (accurate but slow): `taccuino setup --profile whisper-cpu --download`.
-The measured comparison of the two engines is in [docs/reference.md](docs/reference.md#parakeet-profile-parakeet).
-
-Daily use:
-
-```bash
-taccuino status                     # listening / recording / processing
-taccuino start "1:1 with Alex"      # manual recording (in-person meeting)
-taccuino split                      # back-to-back calls: closes this meeting and opens another
-taccuino note "budget to review"    # note, interpreted by the secretary (Haiku)
-taccuino stop
-taccuino pause 1h                    # no automatic recording for an hour (resume: `taccuino resume`)
-taccuino skip                       # this call must not be recorded: deletes it and ignores the mic until released
-```
-
-The notes go to `output_dir` (by default `Documents/Taccuino`; `taccuino setup --output-dir …` to change it).
-The Italian command names of older versions (`riassumi`, `chiedi`, `sottotitoli`, `vocabolario`) still work.
-
-## Recording and consent
-
-Taccuino records **everyone in the call**, not only you. This is not legal advice, but keep in mind:
-
-- in many jurisdictions recording a conversation requires the consent of all participants, or of some of them;
-- in the EU the GDPR applies to recordings and transcripts of identifiable people;
-- **you** are responsible for informing the participants and for complying with local law and your employer's
-  policies. When a call must not be recorded: `taccuino quit` stops the service, `taccuino config auto_detect false`
-  turns off automatic recording.
-
-What stays where: the **audio** stays on your PC (`<data>/meetings/`, deleted after `keep_audio_days`); the
-**transcript text** (and your vocabulary, notes and questions) is sent to Anthropic through Claude Code to write
-notes, titles and corrections, under your Claude account's terms. See [docs/reference.md](docs/reference.md#data).
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). OS-specific code lives in
+`taccuino/platforms/` behind one interface, so a new platform is one new folder. [CLAUDE.md](CLAUDE.md) is the guide
+to the code for humans and agents alike.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Third-party software and models (downloaded by you at setup time, not included in the
-repo) keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## How the repo is organised
-
-```
-taccuino/                 Python package (shared logic, the same on every OS)
-  platforms/linux/        everything Linux-specific: audio capture (ffmpeg+PipeWire), mic detection, systemd
-  platforms/windows/      everything Windows-specific: WASAPI capture, "microphone privacy" registry, Task Scheduler
-native/                   whisper.cpp patch (Parakeet and Whisper weights read from disk layer by layer) and pinned commit
-docs/
-  windows/README.md       installation, requirements and limits on Windows
-  linux/README.md         installation, requirements and limits on Linux
-  reference.md            commands, settings, vocabularies, model choice, performance
-tests/                    python -m unittest discover -s tests (run by GitHub Actions on Linux and Windows)
-.github/workflows/        tests, and the prebuilt native library published in the releases
-scripts/bench_asr.py      benchmark of the transcription models
-claude_install.md         installation procedure for Claude Code
-CLAUDE.md                 guide to the code for whoever (or whatever) changes it
-```
-
-To add an operating system, add a folder in `taccuino/platforms/` with the same interface
-(described in `taccuino/platforms/__init__.py`).
+MIT, see [LICENSE](LICENSE). Third-party software and models keep their own licenses:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
