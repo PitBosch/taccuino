@@ -224,6 +224,15 @@ class TestPrebuiltLibrary(unittest.TestCase):
             self.assertEqual(self.native.download(), "")
         self.assertEqual((self.root / self.native.platforms.native_lib_name).read_bytes(), b"lib")
 
+    def test_only_the_installed_file_is_loaded(self):
+        # regression (Windows CI): loading a temporary copy locked it, and deleting the temporary folder failed
+        checked = []
+        with self.serve(self.release(b"lib")), \
+                mock.patch.object(self.native, "lib_status", side_effect=lambda p=None: checked.append(p) or ""):
+            self.assertEqual(self.native.download(), "")
+        self.assertEqual(checked, [self.root / self.native.platforms.native_lib_name])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [self.native.platforms.native_lib_name])
+
     def test_wrong_checksum_is_not_installed(self):
         with self.serve(self.release(b"lib", digest="0" * 64)):
             self.assertIn("checksum", self.native.download())

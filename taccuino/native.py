@@ -21,7 +21,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -103,12 +102,17 @@ def download() -> str:
     if sums.get(name) != hashlib.sha256(data).hexdigest():
         return f"{name}: checksum mismatch, not installed"
     BUILD_ROOT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=BUILD_ROOT) as d:
-        new = Path(d) / platforms.native_lib_name
-        new.write_bytes(data)
-        if (problem := lib_status(new)):
-            return f"the downloaded library is {problem}"
-        _replace(new, BUILD_ROOT / platforms.native_lib_name)
+    out = BUILD_ROOT / platforms.native_lib_name
+    # never load the library from a temporary file: on Windows a loaded DLL cannot be deleted, so cleaning up the
+    # temporary copy would fail; the checksum vouches for the bytes, the version check runs on the installed file
+    tmp = BUILD_ROOT / f"{name}.download"
+    tmp.write_bytes(data)
+    try:
+        _replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if (problem := lib_status(out)):
+        return f"the downloaded library is {problem}"
     print(f"[taccuino] native library downloaded ({name})", flush=True)
     return ""
 

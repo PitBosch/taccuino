@@ -168,8 +168,8 @@ class Detection(unittest.TestCase):
 
     def test_service_path_uses_the_configured_harness(self):
         s = Settings(llm="gemini", llm_bin="/opt/g/bin/gemini")
-        self.assertEqual(llm.bin_dirs(s), ["/opt/g/bin"])
-        self.assertEqual(llm.bin_dirs(Settings(claude_bin="/opt/c/claude")), ["/opt/c"])
+        self.assertEqual(llm.bin_dirs(s), [str(Path("/opt/g/bin"))])
+        self.assertEqual(llm.bin_dirs(Settings(claude_bin="/opt/c/claude")), [str(Path("/opt/c"))])
 
 
 if __name__ == "__main__":
