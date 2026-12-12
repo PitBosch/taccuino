@@ -129,7 +129,7 @@ TERMS:
 
 
 def build(s: Settings, vault: Path | None = None, log=print, max_terms: int = 300) -> list[str]:
-    from .summarize import run_claude
+    from . import llm
     vault = vault or find_vault(s)
     if not vault:
         raise SystemExit("No Obsidian vault found: `taccuino config vault_path PATH`")
@@ -139,7 +139,7 @@ def build(s: Settings, vault: Path | None = None, log=print, max_terms: int = 30
     terms: list[str] = []
     for i in range(0, len(cands), 600):  # in blocks, so no huge lists are sent
         chunk = "\n".join(f"{c} ({n})" for c, n in cands[i:i + 600])
-        out = run_claude(s, PROMPT.format(n=max_terms if i == 0 else max_terms // 2, terms=chunk), timeout=300)
+        out = llm.run_llm(s, PROMPT.format(n=max_terms if i == 0 else max_terms // 2, terms=chunk), timeout=300)
         for line in out.splitlines():
             line = re.sub(r"^[\s\-*•\d.)]+", "", line).strip()
             if 1 < len(line) <= 50 and line.lower() not in {x.lower() for x in terms}:

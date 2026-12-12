@@ -88,12 +88,12 @@ def save_proposals(mdir: Path, items: list[dict]):
 def handle_note(s: Settings, note: str, mdir: Path | None, elapsed: float | None) -> list[str]:
     """Interprets the note; returns the lines to show to the user."""
     from . import jira
-    from .summarize import run_claude
+    from . import llm
     when = f"We are at minute {fmt_ts(elapsed)} of the meeting." if elapsed is not None else ""
     msgs: list[str] = []
     try:
         from .vocab import prompt_text
-        res = _parse(run_claude(s, PROMPT.format(today=datetime.now().strftime("%A %d/%m/%Y"), when=when,
+        res = _parse(llm.run_llm(s, PROMPT.format(today=datetime.now().strftime("%A %d/%m/%Y"), when=when,
                                                  vocab=prompt_text(s) or "-",
                                                  note=note, ctx=_ctx_lines(mdir, s)), timeout=90))
     except Exception as e:  # noqa: BLE001

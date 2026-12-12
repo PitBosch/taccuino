@@ -83,7 +83,8 @@ class LiveNotes:
         return self.s.live_notes_minutes > 0 and time.time() - self.last >= self.s.live_notes_minutes * 60
 
     def run(self, final: bool = False):
-        from .summarize import choose_folder, clean_folder, existing_folders, run_claude
+        from .summarize import choose_folder, clean_folder, existing_folders
+        from . import llm
         self.last = time.time()
         lines = [l for l in self.lt.clean_lines() if l.end > self.upto]
         words = sum(len(l.text.split()) for l in lines)
@@ -108,7 +109,7 @@ class LiveNotes:
             folders=", ".join(f'"{f}"' for f in existing_folders(root, self.s.exclude_folders)) or NONE)
         try:
             from .vocab import prompt_text
-            out = run_claude(self.s, NOTES_PROMPT.format(folder_rule=rule, vocab=prompt_text(self.s, folder=folder or None) or "-", prev=prev[-4000:], user=user,
+            out = llm.run_llm(self.s, NOTES_PROMPT.format(folder_rule=rule, vocab=prompt_text(self.s, folder=folder or None) or "-", prev=prev[-4000:], user=user,
                                                          span=span, new=new), timeout=120)
         except Exception as e:  # noqa: BLE001
             print(f"live notes: Claude not available ({e})", flush=True)

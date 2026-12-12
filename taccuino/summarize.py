@@ -1,17 +1,12 @@
-"""Meeting notes written by Claude Code in headless mode (`claude -p`)."""
+"""Meeting notes written by the configured coding-agent harness in headless mode (see llm.py)."""
 from __future__ import annotations
 
 import re
-import subprocess
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from .compat import NO_WINDOW, command
+from . import llm
 from .config import Settings
-
-# Taccuino always and only uses Claude Haiku: fast, cheap, enough for notes and recaps. Not configurable.
-CLAUDE_MODEL = "haiku"
 
 PROMPT = """You are the assistant who writes the notes of a meeting from the transcript below.
 The transcript was generated automatically (speech recognition, possibly diarization), so it can contain
@@ -85,28 +80,10 @@ RECAP = ("Summarise in 3-6 points what was said; then, only if there are any, de
          "Answer in the language of the meeting.")
 
 
-def run_claude(s: Settings, prompt: str, timeout: int = 900, allow_tools: list[str] | None = None,
-               read_dir: Path | None = None) -> str:
-    """`claude -p` with Haiku. allow_tools: tools (e.g. of an MCP connector) pre-approved for this call.
-    read_dir: Claude can only read (Read/Glob/Grep) inside this folder, which becomes its working directory."""
-    cmd = command(s.claude_bin, "-p", "--output-format", "text", "--no-session-persistence",
-                  "--disallowedTools", "Bash", "Edit", "Write", "WebFetch", "WebSearch", "NotebookEdit")
-    if read_dir:
-        cmd += ["--tools", "Read", "Glob", "Grep", "--allowedTools", "Read", "Glob", "Grep"]
-    elif allow_tools:
-        cmd += ["--allowedTools", *allow_tools]
-    cmd += ["--model", CLAUDE_MODEL]
-    res = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                         timeout=timeout, cwd=str(read_dir) if read_dir else tempfile.gettempdir(), **NO_WINDOW)
-    if res.returncode != 0 or not res.stdout.strip():
-        raise RuntimeError((res.stderr or res.stdout or f"exit {res.returncode}").strip()[-400:])
-    return res.stdout.strip()
-
-
 def _extra(s: Settings, folder: str = "") -> str:
     """Extra instructions + vocabulary (the project's if the folder is already chosen, otherwise the whole KB's)."""
     from .vocab import prompt_text
-    out = (s.claude_extra_prompt + "\n") if s.claude_extra_prompt else ""
+    out = (llm.extra_prompt(s) + "\n") if llm.extra_prompt(s) else ""
     if (v := prompt_text(s, folder=folder or None)):
         out += ("The user's vocabulary (correct spelling of recurring names and terms; \"also transcribed as\" "
                 f"lists typical recognition errors):\n{v}\n")
@@ -115,7 +92,7 @@ def _extra(s: Settings, folder: str = "") -> str:
 
 def ask(s: Settings, transcript: str, question: str, scope: str) -> str:
     extra = _extra(s)
-    return run_claude(s, ASK_PROMPT.format(scope=scope, question=question, extra=extra) + transcript, timeout=300)
+    return llm.run_llm(s, ASK_PROMPT.format(scope=scope, question=question, extra=extra) + transcript, timeout=300)
 
 
 def existing_folders(root: Path, exclude=()) -> list[str]:
@@ -132,7 +109,7 @@ def existing_folders(root: Path, exclude=()) -> list[str]:
 
 
 def clean_folder(folder: str) -> str:
-    """Makes the path proposed by Claude safe: no "..", absolute paths or odd characters, max 2 levels."""
+    """Makes the path proposed by the harness safe: no "..", absolute paths or odd characters, max 2 levels."""
     parts = []
     for p in folder.replace("\\", "/").split("/"):
         p = re.sub(r"[^\w\- àèéìòùÀÈÉÌÒÙ&]+", "", p).strip(" .-")[:40]
@@ -161,13 +138,33 @@ TRANSCRIPT (automatic, can contain errors):
 """
 
 
+FOLDER_PROMPT_LIST = """Choose the subfolder of the archive where a meeting's note is filed.
+You cannot read any file: decide from the folder names alone and from what the transcript says (names, acronyms
+and topics). Do not use tools.
+Choose an existing folder if the meeting fits; only if none fits, propose a new one, short and
+generic. At most 2 levels, separated by "/". Candidate folders: {folders}
+
+Reply ONLY with these two lines (the REASON in the language of the meeting):
+FOLDER: <path>
+REASON: <1-2 sentences: why the meeting fits there>
+
+THE USER'S NOTES:
+{user}
+
+TRANSCRIPT (automatic, can contain errors):
+{transcript}
+"""
+
+
 def choose_folder(s: Settings, transcript: str, user_notes: str = "") -> tuple[str, str]:
-    """Haiku looks at the archive (read-only) and chooses the subfolder. Returns (folder, reason)."""
+    """The harness chooses the subfolder. Returns (folder, reason). With Claude Code it looks at the archive
+    (read-only); a harness that cannot be confined to reading one folder gets the folder list in the prompt."""
     root = Path(s.output_dir)
     root.mkdir(parents=True, exist_ok=True)
     folders = ", ".join(f'"{f}"' for f in existing_folders(root, s.exclude_folders)) or "(none, this is the first)"
-    out = run_claude(s, FOLDER_PROMPT.format(folders=folders, user=user_notes or "(none)",
-                                             transcript=transcript[-6000:]), timeout=180, read_dir=root)
+    prompt = (FOLDER_PROMPT if llm.can_read_dir(s) else FOLDER_PROMPT_LIST).format(
+        folders=folders, user=user_notes or "(none)", transcript=transcript[-6000:])
+    out = llm.run_llm(s, prompt, timeout=180, read_dir=root)
     m = re.search(r"^\W*(?:FOLDER|CARTELLA)\W*:\s*(.+)$", out, re.I | re.M)
     if not m:
         raise RuntimeError("reply without FOLDER: " + out[:120])
@@ -184,7 +181,7 @@ def summarize(s: Settings, transcript: str, user_notes: str, started: datetime, 
         apps=", ".join(apps) or "-", notes=user_notes or "(none)",
         folders=", ".join(f'"{f}"' for f in folders) or "(none, this is the first)",
         extra=_extra(s, folder))
-    out = run_claude(s, prompt + transcript)
+    out = llm.run_llm(s, prompt + transcript)
     title = folder = ""
     lines = out.split("\n")
     while lines and (not lines[0].strip() or re.match(r"^\W*(TITOLO|TITLE|CARTELLA|FOLDER)\W*:", lines[0], re.I)):

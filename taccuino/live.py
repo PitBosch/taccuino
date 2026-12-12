@@ -463,7 +463,7 @@ class Cleaner:
 
     def _run_chunk(self) -> list[int]:
         """Corrects up to 60 pending lines. If Claude fails, the raw text is kept."""
-        from .summarize import run_claude
+        from . import llm
         lines = self.lt.lines()
         todo = self.pending()[:60]
         if not todo:
@@ -478,7 +478,7 @@ class Cleaner:
         rule = NAMES_RULE.format(known=", ".join(f"{k} = {v}" for k, v in sorted(names.items())) or "none") \
             if voices else ""
         try:
-            out = run_claude(self.lt.s, CLEAN_PROMPT.format(vocab=self.lt.refresh_vocab() or "-", ctx=ctx, new=new,
+            out = llm.run_llm(self.lt.s, CLEAN_PROMPT.format(vocab=self.lt.refresh_vocab() or "-", ctx=ctx, new=new,
                                                             names_rule=rule), timeout=90)
             for row in out.splitlines():
                 m = re.match(r"^\s*(\d+)\s*\|\s*(.*)$", row)

@@ -206,7 +206,7 @@ class TestNames(unittest.TestCase):
         self.assertEqual(parse_names("NOME|Call A|sconosciuto\nNOME|Call B|non è chiaro chi parli qui", voices), {})
 
     def test_cleaner_saves_names_with_a_single_call(self):
-        with mock.patch("taccuino.summarize.run_claude", return_value=HAIKU) as rc, \
+        with mock.patch("taccuino.llm.run_llm", return_value=HAIKU) as rc, \
                 mock.patch("taccuino.live.vocab_prompt", return_value=""):
             Cleaner(self.lt).run()
         self.assertEqual(rc.call_count, 1)
@@ -251,7 +251,7 @@ class TestNames(unittest.TestCase):
     def test_no_names_rule_without_voices(self):
         rows = [{"start": 0.0, "end": 2.0, "speaker": "Call", "text": "hello"}]
         (self.mdir / "live.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        with mock.patch("taccuino.summarize.run_claude", return_value="0|Hello.\nNAME|Call A|Alice") as rc, \
+        with mock.patch("taccuino.llm.run_llm", return_value="0|Hello.\nNAME|Call A|Alice") as rc, \
                 mock.patch("taccuino.live.vocab_prompt", return_value=""):
             Cleaner(self.lt).run()
         self.assertNotIn("NAME|", rc.call_args[0][1])
@@ -259,7 +259,7 @@ class TestNames(unittest.TestCase):
         self.assertEqual(self.lt.clean_lines()[0].speaker, "Call")
 
     def test_claude_not_available(self):
-        with mock.patch("taccuino.summarize.run_claude", side_effect=RuntimeError("offline")), \
+        with mock.patch("taccuino.llm.run_llm", side_effect=RuntimeError("offline")), \
                 mock.patch("taccuino.live.vocab_prompt", return_value=""):
             Cleaner(self.lt).run()
         self.assertEqual([l.speaker for l in self.lt.clean_lines()], ["Call A", "Me", "Call B"])

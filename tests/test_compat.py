@@ -13,7 +13,7 @@ from taccuino.summarize import choose_folder
 
 class HaikuKeywords(unittest.TestCase):
     def folder(self, reply: str) -> tuple[str, str]:
-        with tempfile.TemporaryDirectory() as d, mock.patch("taccuino.summarize.run_claude", return_value=reply):
+        with tempfile.TemporaryDirectory() as d, mock.patch("taccuino.llm.run_llm", return_value=reply):
             return choose_folder(Settings(output_dir=d), "transcript")
 
     def test_english_and_italian(self):

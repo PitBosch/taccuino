@@ -8,7 +8,7 @@ ASR profiles:
   - "npu"     : Whisper on an Intel Core Ultra NPU: transcription does not use the GPU
   - "cpu"     : Whisper small on the CPU
 Diarization always runs on the CPU (sherpa-onnx, lightweight).
-Summaries are written by Claude Code (`claude -p`), always with Haiku.
+Summaries are written by a coding-agent harness (`llm`): Claude Code with Haiku by default, see llm.py.
 """
 from __future__ import annotations
 
@@ -85,11 +85,16 @@ class Settings:
     num_speakers: int = -1        # -1 = automatic
     cluster_threshold: float = 0.6  # higher = fewer speakers
 
-    # --- Claude Code ---
+    # --- the coding-agent harness that writes notes (see llm.py and docs/reference.md#harness) ---
     summarize: bool = True
+    llm: str = "claude"              # claude | codex | gemini | opencode | custom
+    llm_command: list = field(default_factory=list)  # llm=custom: argv, prompt on stdin, answer on stdout
+    llm_model: str = ""              # overrides the preset's model ("" = Haiku for Claude, the harness's own otherwise)
+    llm_bin: str = ""                # path of the codex/gemini/opencode executable ("" = found on PATH)
+    llm_extra_prompt: str = ""       # extra instructions (e.g. "always write in English"); falls back to claude_extra_prompt
     claude_bin: str = field(default_factory=lambda: shutil.which("claude") or str(
         Path.home() / ".local/bin" / platforms.claude_exe_name))
-    claude_extra_prompt: str = ""    # extra instructions (e.g. "always write in English")
+    claude_extra_prompt: str = ""    # older name of llm_extra_prompt, still read
 
     # --- during the call ---
     live_transcribe: bool = True     # streaming transcription during the call (separate process)

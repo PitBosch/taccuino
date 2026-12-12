@@ -76,11 +76,11 @@ def _blocks(lines, size: int = 60) -> list[tuple[int, str]]:
 
 def find_splits(s: Settings, lines) -> list[tuple[float, str]]:
     """[(start second, reason)] of the meetings after the first; empty if it is a single meeting."""
-    from .summarize import run_claude
+    from . import llm
     if not lines:
         return []
     blocks = _blocks(lines)
-    out = run_claude(s, DETECT_PROMPT.format(blocks="\n".join(f"[{b}] {t}" for b, t in blocks)), timeout=300)
+    out = llm.run_llm(s, DETECT_PROMPT.format(blocks="\n".join(f"[{b}] {t}" for b, t in blocks)), timeout=300)
     found = []
     for m in re.finditer(r"^\W*(?:START|INIZIO)\W*:\s*(\d+)\s*\|?\s*(.*)$", out, re.M | re.I):
         block, why = int(m.group(1)), m.group(2).strip()
@@ -88,7 +88,7 @@ def find_splits(s: Settings, lines) -> list[tuple[float, str]]:
         if not near:
             continue
         try:  # second pass: the exact line where the new meeting starts
-            r = run_claude(s, REFINE_PROMPT.format(lines="\n".join(
+            r = llm.run_llm(s, REFINE_PROMPT.format(lines="\n".join(
                 f"{i}| [{_ts(l.start)}] {l.speaker}: {l.text[:200]}" for i, l in enumerate(near))), timeout=120)
             k = re.search(r"(?:LINE|RIGA)\W*:\s*(\d+)", r, re.I)
             start = near[int(k.group(1))].start if k and int(k.group(1)) < len(near) else block * 60.0

@@ -57,7 +57,7 @@ class FindSplits(unittest.TestCase):
 
     def ask(self, answers):
         it = iter(answers)
-        return mock.patch("taccuino.summarize.run_claude", side_effect=lambda *a, **k: next(it))
+        return mock.patch("taccuino.llm.run_llm", side_effect=lambda *a, **k: next(it))
 
     def test_single_meeting(self):
         with self.ask(["NONE"]):

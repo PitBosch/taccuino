@@ -26,11 +26,12 @@ WantedBy=default.target
 
 
 def install_service() -> None:
-    from ...config import load_settings  # imported here: config imports platforms
+    from ... import llm  # imported here: config imports platforms
+    from ...config import load_settings
     s = load_settings()
     exe = shutil.which("taccuino") or str(Path(sys.argv[0]).resolve())
     UNIT.parent.mkdir(parents=True, exist_ok=True)
-    path = ":".join(dict.fromkeys([str(Path(exe).parent), str(Path(s.claude_bin).parent),
+    path = ":".join(dict.fromkeys([str(Path(exe).parent), *llm.bin_dirs(s),
                                    str(Path.home() / ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin"]))
     UNIT.write_text(SERVICE.format(exe=exe, path=path))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)

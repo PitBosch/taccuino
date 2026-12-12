@@ -11,6 +11,13 @@ IS_WIN = True
 # open a black window.
 NO_WINDOW: dict = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
 claude_exe_name = "claude.exe"
+
+
+def harness_exe_names(name: str) -> list[str]:
+    """npm installs the harnesses as .cmd shims, others as .exe."""
+    return [f"{name}.exe", f"{name}.cmd", f"{name}.bat"]
+
+
 ffmpeg_hint = "winget install Gyan.FFmpeg"
 native_lib_name = "taccuino-asr.dll"  # Parakeet library (downloaded or built)
 build_hint = ("winget install Git.Git Kitware.CMake Microsoft.VisualStudio.2022.BuildTools "

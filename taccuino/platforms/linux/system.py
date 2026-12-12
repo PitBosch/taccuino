@@ -8,6 +8,13 @@ from pathlib import Path
 IS_WIN = False
 NO_WINDOW: dict = {}
 claude_exe_name = "claude"
+
+
+def harness_exe_names(name: str) -> list[str]:
+    """File names under which a harness CLI ("claude", "codex", "gemini", "opencode") can be on PATH."""
+    return [name]
+
+
 ffmpeg_hint = ""
 native_lib_name = "libtaccuino-asr.so"  # Parakeet library (downloaded or built)
 build_hint = "sudo apt install git cmake g++"

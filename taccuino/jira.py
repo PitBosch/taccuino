@@ -1,6 +1,6 @@
 """Jira through the Atlassian connector (MCP) already connected to Claude Code: no tokens in here.
 
-Taccuino asks Claude Code (always Haiku, `claude -p`) to create the task using ONLY the tools
+Taccuino asks Claude Code (Haiku, `claude -p`; Claude-only: other harnesses have no MCP connectors here) to create the task using ONLY the tools
 of the Atlassian connector. The connector is found automatically (`claude mcp list`); it can be forced with
 `taccuino config jira_mcp "claude.ai Atlassian"`. Project: `taccuino config jira_project KEY`
 (empty = Claude uses your personal project, if you have only one).
@@ -21,13 +21,21 @@ class JiraError(RuntimeError):
     pass
 
 
+def claude_only(s: Settings) -> None:
+    """Jira goes through Claude Code's MCP connectors: no other harness can do it."""
+    if (s.llm or "claude").lower() != "claude":
+        raise JiraError(f"Jira needs Claude Code (its Atlassian connector); the configured harness is {s.llm!r}. "
+                        "Jira tasks are available only with `taccuino config llm claude`")
+
+
 def _server(s: Settings) -> str:
     """Name of the Atlassian MCP server as Claude Code sees it (e.g. "claude.ai Atlassian")."""
+    claude_only(s)
     if s.jira_mcp:
         return s.jira_mcp
     if "server" in _cache:
         return _cache["server"]
-    from .summarize import command
+    from .compat import command
     try:
         out = subprocess.run(command(s.claude_bin) + ["mcp", "list"], capture_output=True, text=True,
                              timeout=90, cwd=tempfile.gettempdir(), encoding="utf-8", **NO_WINDOW).stdout
@@ -71,7 +79,7 @@ ERROR <short reason>"""
 
 def create_issue(s: Settings, summary: str, description: str = "", due: str | None = None) -> tuple[str, str]:
     """Creates the task through Claude Code + the Atlassian connector. Returns (key, url)."""
-    from .summarize import run_claude
+    from . import llm
     server = _server(s)
     project = (f'key "{s.jira_project}"' if s.jira_project else
                "the user's personal project (if there is more than one and none is clearly personal, "
@@ -79,7 +87,7 @@ def create_issue(s: Settings, summary: str, description: str = "", due: str | No
     prompt = PROMPT.format(site=s.jira_url or "-", project=project, itype=s.jira_issue_type, summary=summary,
                            description=description or "-", due=due or "none")
     try:
-        out = run_claude(s, prompt, timeout=180, allow_tools=[_tool_prefix(server)])
+        out = llm.run_llm(s, prompt, timeout=180, allow_tools=[_tool_prefix(server)])
     except Exception as e:  # noqa: BLE001
         raise JiraError(str(e)) from None
     m = re.search(r"(?:CREATED|CREATO)\s+([A-Z][A-Z0-9_]+-\d+)\s+(\S+)", out)

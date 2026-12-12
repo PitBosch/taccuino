@@ -6,6 +6,7 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   try_lock(f), command(exe, *args)     non-blocking file lock, launching .cmd/.bat
   data_dir(), documents_roots()        where data lives and where to look for "Documents"
   claude_exe_name                      name of the Claude Code executable
+  harness_exe_names(name)              file names to look for on PATH for a harness CLI (.exe/.cmd on Windows)
   total_ram_gb()                       installed RAM (used by `taccuino setup` to pick the model)
   set_priority(role)                   "capture" (daemon) or "background" (ASR and Haiku processes)
   Recorder                             captures microphone + system audio into a 16 kHz stereo FLAC (L=mic, R=system)
