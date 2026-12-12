@@ -208,6 +208,15 @@ def main(argv=None):
             print(f"microphone used by: {', '.join(st['mic_users']) or 'nobody'}")
             if st["processing"]:
                 print(f"processing: {st['processing']} (+{st['queue']} queued)")
+            daemon_mb = platforms.process_memory_mb(st["pid"]) if st.get("pid") else None
+            worker_mb = platforms.process_memory_mb(st["live_pid"]) if st.get("live_pid") else None
+            mem_parts = []
+            if daemon_mb is not None:
+                mem_parts.append(f"daemon {daemon_mb:.0f} MB")
+            if worker_mb is not None:
+                mem_parts.append(f"live worker {worker_mb:.0f} MB")
+            if mem_parts:
+                print(f"memory: {', '.join(mem_parts)}")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
 
     elif a.cmd == "pause":

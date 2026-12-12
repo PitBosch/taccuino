@@ -76,6 +76,17 @@ def total_ram_gb() -> float:
     return 0.0
 
 
+def process_memory_mb(pid: int) -> float | None:
+    """Memory in MB used by ``pid`` (PSS from ``/proc/<pid>/smaps_rollup``), or ``None``."""
+    try:
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                return int(line.split()[1]) / 1024.0
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def set_priority(role: str) -> None:
     """role "capture" (daemon): unchanged (raising priority needs privileges; the systemd unit sets Nice=5);
     role "background" (live worker, processing, vocabulary): 5 steps nicer than the daemon."""

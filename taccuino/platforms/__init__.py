@@ -8,6 +8,7 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   claude_exe_name                      name of the Claude Code executable
   harness_exe_names(name)              file names to look for on PATH for a harness CLI (.exe/.cmd on Windows)
   total_ram_gb()                       installed RAM (used by `taccuino setup` to pick the model)
+  process_memory_mb(pid)               memory in MB used by `pid` (Linux PSS / Windows private bytes), or None
   set_priority(role)                   "capture" (daemon) or "background" (ASR and Haiku processes)
   Recorder                             captures microphone + system audio into a 16 kHz stereo FLAC (L=mic, R=system)
   list_audio_devices()                 text listing the audio sources (for `taccuino devices`)
