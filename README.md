@@ -99,17 +99,30 @@ We got there by benchmarking every option we could think of against a target of 
 
 | approach | peak RAM | live? | outcome |
 |---|---|---|---|
-| Whisper large-v3-turbo int8, Intel GPU (OpenVINO) | 1609 MB | yes | accurate, but RAM-hungry and competes with Teams for the GPU |
-| same, on the CPU | 2029 MB | yes | worse |
-| Whisper turbo with int4 / dropped int8 weights | 949–1198 MB | yes | lost accuracy, still too big |
-| Whisper turbo, encoder split in 8 slices loaded one at a time | 392 MB | no | fits, but only after the call (the live variant needed 1208 MB) |
-| Whisper turbo q8 on whisper.cpp with our layer streaming | ~500 MB | no | 17–60 s per 30 s window on a laptop CPU |
+| Whisper large-v3-turbo int8, Intel GPU (OpenVINO): where we started | 1609 MB | yes | accurate, but RAM-hungry and competes with Teams for the GPU |
+| Whisper turbo, int4 / dropped int8 weights | 949–1198 MB | yes | lost accuracy, still too big |
+| Whisper turbo, encoder split in 8 slices loaded one at a time | 392 MB | no | fits, but only after the call |
+| Whisper turbo on whisper.cpp with our layer streaming | ~500 MB | no | 17–60 s per 30 s window on a laptop CPU |
 | Parakeet q4, whole model in RAM | 587 MB | yes | good, still over target |
 | **Parakeet q4 with our layer streaming** | **305 MB** | **yes** | **the default** |
-| Canary 1B (NVIDIA) | 1480 MB | – | too big, and translated English speech into Italian |
-| fine-tuning Parakeet on our calls (pilot) | – | – | −0.8 points of WER for 12 GB of training RAM: not worth it (yet) |
 
 Full numbers and methodology: [docs/reference.md](docs/reference.md#models).
+
+### Does squeezing it cost accuracy?
+
+Not measurably on clean English. Our build (4-bit, weights streamed from disk, exactly as Taccuino runs it on the
+CPU) against NVIDIA's published numbers for the full-precision model:
+
+| English test set (200 random utterances each) | Taccuino's Parakeet | full precision (NVIDIA) |
+|---|---|---|
+| LibriSpeech test-clean | **1.81%** WER | 1.93% |
+| LibriSpeech test-other | **3.74%** WER | 3.59% |
+| FLEURS en_us | 6.61% WER | 4.85% |
+
+0.8 s per utterance on a laptop CPU (RTF 0.08–0.13), peak RSS 300–335 MB. With ~4k words per set the differences on
+LibriSpeech are within noise (±0.3 points). The FLEURS gap is partly the test: its references often miss words that
+are audibly spoken, which count as errors; the rest are mostly proper nouns (that is what `Vocabulary.md` is for).
+Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), full test sets.
 
 ## What it does
 
