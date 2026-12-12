@@ -31,7 +31,10 @@ from .config import MODELS_DIR
 
 WHISPER_CPP_URL = "https://github.com/ggml-org/whisper.cpp"
 RELEASES_URL = "https://github.com/PitBosch/taccuino/releases/download"
-NATIVE_SRC = Path(__file__).resolve().parent.parent / "native"
+# a checkout (editable install) has native/ next to the package; a wheel carries a copy (setup.py)
+NATIVE_SRC = next((p for p in (Path(__file__).resolve().parent.parent / "native",
+                               Path(__file__).resolve().parent / "native_src") if (p / "whisper.cpp.commit").exists()),
+                  Path(__file__).resolve().parent / "native_src")
 BUILD_ROOT = MODELS_DIR.parent / "native"
 
 
