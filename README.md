@@ -87,6 +87,8 @@ taccuino start "1:1 with Alex"      # manual recording (in-person meeting)
 taccuino split                      # back-to-back calls: closes this meeting and opens another
 taccuino note "budget to review"    # note, interpreted by the secretary (Haiku)
 taccuino stop
+taccuino pause 1h                    # no automatic recording for an hour (resume: `taccuino resume`)
+taccuino skip                       # this call must not be recorded: deletes it and ignores the mic until released
 ```
 
 The notes go to `output_dir` (by default `Documents/Taccuino`; `taccuino setup --output-dir …` to change it).

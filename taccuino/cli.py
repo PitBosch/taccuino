@@ -11,6 +11,12 @@
   taccuino status                 daemon state and apps using the microphone
   taccuino start ["title"]        starts a manual recording (e.g. an in-person meeting)
   taccuino stop                   stops the current recording
+  taccuino pause [DURATION]       no automatic recording for 30m, 2h, 1h30m, until-tomorrow, until-15:30 (no argument:
+                                  until `resume`); a recording in progress is stopped and kept
+  taccuino resume                 automatic recording on again
+  taccuino skip                   this call must not be recorded: stops and DELETES the recording in progress and
+                                  ignores the microphone until the app releases it
+  taccuino tray                   Windows tray icon (started by the daemon; see the `tray` setting)
   taccuino split [DIR [MM:SS]]    no arguments: closes the meeting and opens a new one (back-to-back calls);
                                   with DIR: splits a recording (at MM:SS, or where Haiku decides)
   taccuino note "text"            note for the secretary (Haiku): note + optional Jira task
@@ -43,6 +49,7 @@ from pathlib import Path
 from . import platforms
 from .platforms import IS_WIN
 from .split import parse_ts
+from . import pause as pause_mod
 from .config import CONTROL_PATH, DATA_DIR, MEETINGS_DIR, STATE_PATH, load_settings, save_settings
 
 # old Italian command names, kept so scripts and habits keep working
@@ -103,6 +110,9 @@ def main(argv=None):
     v = sub.add_parser("vocabulary", aliases=["vocabolario"])
     v.add_argument("--vault", default=""); v.add_argument("--show", action="store_true")
     sp = sub.add_parser("split"); sp.add_argument("dir", nargs="?"); sp.add_argument("at", nargs="?")
+    sub.add_parser("pause").add_argument("duration", nargs="?", default="")
+    for c in ("resume", "skip", "tray"):
+        sub.add_parser(c)
     sub.add_parser("start").add_argument("title", nargs="?", default="")
     sub.add_parser("note").add_argument("text", nargs="+")
     p = sub.add_parser("process"); p.add_argument("path"); p.add_argument("--title", default="")
@@ -186,15 +196,33 @@ def main(argv=None):
         if not st:
             print("daemon: not running")
         else:
+            if st.get("paused"):
+                print(pause_mod.describe(st.get("pause_until")))
             if st["recording"]:
                 mins = (time.time() - st["since"]) / 60
                 print(f"● recording for {mins:.1f} min ({'manual' if st['manual'] else ', '.join(st['apps'])})")
-            else:
+            elif st.get("skipping"):
+                print("○ skipping this call (not recorded) until the microphone is released")
+            elif not st.get("paused"):
                 print("○ listening, no meeting")
             print(f"microphone used by: {', '.join(st['mic_users']) or 'nobody'}")
             if st["processing"]:
                 print(f"processing: {st['processing']} (+{st['queue']} queued)")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
+
+    elif a.cmd == "pause":
+        try:
+            until = pause_mod.parse_deadline(a.duration)
+        except ValueError as e:
+            sys.exit(str(e))
+        _send(f"pause {pause_mod.encode(until)}"); print(pause_mod.describe(until))
+    elif a.cmd == "resume":
+        _send("resume"); print("▶ automatic recording on again (a call already in progress is not recorded: taccuino start)")
+    elif a.cmd == "skip":
+        _send("skip"); print("✖ this call will not be recorded (recording in progress deleted)")
+    elif a.cmd == "tray":
+        from .tray import run
+        run(s)
 
     elif a.cmd == "start":
         _send(f"start {a.title}".strip()); print("● recording started")

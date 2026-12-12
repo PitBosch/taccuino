@@ -94,6 +94,36 @@ Two sources, used by Whisper (short prompt), by Parakeet (bonus in the decoder, 
 
 The terms in `taccuino config vocabulary "…"` are added first.
 
+## Pause and skip
+
+For a call that must not be recorded.
+
+| command | what it does |
+|---|---|
+| `taccuino pause [DURATION]` | no automatic recording for `30m`, `2h`, `1h30m`, `90` (minutes), `until-tomorrow` (next local midnight), `until-15:30` (next 15:30); no argument = until `taccuino resume` |
+| `taccuino resume` | automatic recording on again |
+| `taccuino skip` | **this call is not recorded**: the recording in progress is stopped and **deleted** (audio, live transcript, folder; nothing is processed), and the microphone is ignored until the app releases it, so the same call does not restart |
+
+Choices, on purpose:
+
+- `pause` **stops and keeps** a recording in progress (it is processed as usual): deleting data is never a side effect of a
+  command that sounds like "wait". Deleting is explicit and only `skip` does it.
+- The pause deadline is saved in `<data>/pause.json`: restarting the daemon or the PC keeps it. An expired file is ignored.
+- A call that was already going on when the pause ends (or when you `resume`) is **not** picked up: it is treated as
+  skipped until the microphone is released. Use `taccuino start` to record it anyway. The next call is recorded normally.
+- A manual `taccuino start` is never blocked by a pause.
+- `taccuino status` and the console status bar show `⏸ paused until 15:30` or `○ skipping this call`. `state.json` has
+  `paused`, `pause_until` and `skipping`.
+
+### Tray icon (Windows)
+
+The daemon starts `taccuino tray` (its own small process, so a bug there cannot touch the recording) when the `tray`
+setting is true (default on Windows; `taccuino config tray false` turns it off). A coloured dot: green listening, red
+recording, amber paused or skipping, grey daemon not running. Menu (click): Pause 1 hour, Skip this call, Resume, Open
+notes folder, Quit Taccuino. The tray only reads `state.json` and writes the same control file as the CLI. It exits
+when the daemon is gone. It is plain `ctypes` (Shell_NotifyIcon), no pystray/Pillow: no extra dependency. On Linux
+`taccuino tray` says it is unsupported.
+
 ## Console
 
 `taccuino` opens a Claude Code-style interface on the meeting in progress (or the last one).
@@ -105,6 +135,7 @@ The terms in `taccuino config vocabulary "…"` are added first.
 | `n text` · `/note` | note for the secretary, with timestamp |
 | `/jira [ok N\|no N]` | the secretary's Jira proposals |
 | `/start [title]` · `/stop` | manual recording |
+| `/pause [30m\|2h\|until-tomorrow]` · `/resume` · `/skip` | see [Pause and skip](#pause-and-skip) |
 | `/split [title]` | back-to-back calls: closes this meeting and opens another |
 | `/live` · `/status` · `/help` · `/quit` | |
 | any sentence | question to Claude Haiku about the meeting |
@@ -120,7 +151,7 @@ taccuino doctor                    checks the requirements (read-only)
 taccuino setup [--yes] [--model parakeet-q4|turbo-q8-cpu|turbo-int8|turbo-int4|small-int8|small-int4|base-int8]
                [--profile parakeet|whisper-cpu|xe|npu|cpu]
                [--language it|en|…|auto] [--output-dir DIR] [--download] [--with-diarization] [--service]
-taccuino status | start [title] | stop | split [DIR [MM:SS]] | note "text" | list
+taccuino status | start [title] | stop | pause [DURATION] | resume | skip | split [DIR [MM:SS]] | note "text" | list
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
@@ -149,6 +180,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `llm_bin` | — | path of the `codex`/`gemini`/`opencode` executable (default: found on PATH) |
 | `claude_bin` | found on PATH | path of the `claude` executable |
 | `llm_extra_prompt` | — | extra instructions for the notes (`claude_extra_prompt`, its older name, is still read) |
+| `auto_detect` / `tray` | true / true on Windows | automatic recording; Windows tray icon (see [Pause and skip](#pause-and-skip)) |
 | `ignore_apps` | ffmpeg, obs… | apps that open the microphone without being meetings |
 | `start_delay` / `stop_delay` | 5 s / 20 s | detection hysteresis |
 | `min_meeting_seconds` | 60 | below this duration the recording is discarded |

@@ -36,6 +36,9 @@ COMMANDS = [
     ("/jira", "[ok N|no N]", "the secretary's Jira proposals: create or drop"),
     ("/start", "[title]", "start a manual recording"),
     ("/stop", "", "stop the recording"),
+    ("/pause", "[30m|2h|until-tomorrow]", "no automatic recording for a while (stops and keeps the current one)"),
+    ("/resume", "", "automatic recording on again"),
+    ("/skip", "", "this call must not be recorded: deletes the recording and ignores the mic until released"),
     ("/split", "[title]", "close the meeting and open another right away (back-to-back calls)"),
     ("/live", "", "show/hide the live transcript"),
     ("/status", "", "daemon status"),
@@ -51,6 +54,7 @@ HELP = """Commands (also without the slash: r, t, n, s, h, q)
   /jira [ok N|no N]   Jira proposals: list · create · drop            jira ok 1
   /start [title]      manual recording · /stop stops it
   /split [title]      back-to-back calls: close this meeting and open another right away
+  /pause [30m|2h|until-tomorrow]  no automatic recording · /resume · /skip deletes this call's recording
   /live               show/hide the live transcript
   /status · /help · /quit
 Any other sentence is a question to the LLM about the meeting (in progress or the last one).
@@ -198,13 +202,16 @@ class TUI(Console):
         st = self._state()
         if not st:
             left = [("class:rec", " ✕ daemon off"), ("class:footer", " · taccuino install-service")]
+        elif st.get("paused") and not st["recording"]:
+            from .pause import describe
+            left = [("class:rec", f" {describe(st.get('pause_until'))}")]
         elif st["recording"]:
             el = int(time.time() - st["since"])
             apps = ", ".join(st.get("apps") or []) or ("manual" if st.get("manual") else "")
             left = [("class:rec", f" ● REC {el // 60:02d}:{el % 60:02d}"),
                     ("class:footer", f" · {apps}" if apps else "")]
         else:
-            left = [("class:footer", " ○ listening")]
+            left = [("class:footer", " ○ skipping this call" if st.get("skipping") else " ○ listening")]
         if st and st.get("processing"):
             q = st.get("queue") or 0
             left.append(("class:footer", f" · ⟳ processing{f' (+{q})' if q else ''}"))
