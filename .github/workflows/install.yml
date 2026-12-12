@@ -69,8 +69,11 @@ jobs:
         run: |
           $env:Path = ($env:Path -split ';' | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'ffmpeg.exe')) }) -join ';'
           $env:Path = "$HOME\.local\bin;$env:Path"
+          $env:PYTHONUTF8 = 1   # the installer sets it for the user: new terminals have it, this step does not
           taccuino --help
-          taccuino doctor 2>&1 | Tee-Object -FilePath doctor.txt
+          $ErrorActionPreference = 'Continue'   # PowerShell 5.1 turns any stderr line of a native command into an error
+          taccuino doctor 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath doctor.txt
+          $ErrorActionPreference = 'Stop'
           $d = Get-Content doctor.txt -Raw
           if ($d -notmatch 'taccuino\\ffmpeg\\ffmpeg\.exe') { throw 'taccuino did not find the portable ffmpeg' }
           if ($d -notmatch 'native library \(whisper\.cpp\): .*taccuino-asr\.dll') { throw 'native library missing' }
