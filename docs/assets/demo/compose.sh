@@ -3,7 +3,7 @@
 set -e
 : "${WORK:?}"; : "${DEMO_DIR:?}"
 OUT="${OUT:-$DEMO_DIR/..}"
-BADGE="${BADGE:-CPU only · low RAM}"   # corner badge text (no colons: drawtext)
+BADGE="${BADGE:-CPU only · ~300 MB RAM}"   # corner badge text (no colons: drawtext)
 FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
 TV=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$WORK/raw.mp4")
 FADE=0.4; VIEW=4.4
