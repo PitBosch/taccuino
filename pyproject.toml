@@ -1,8 +1,20 @@
 [project]
 name = "taccuino"
 version = "0.1.0"
-description = "Always-on meeting recorder: local transcription (Parakeet on CPU or Whisper on Intel GPU/NPU), notes by Claude Code"
+description = "Always-on meeting recorder for weak laptops: local transcription on the CPU (~230 MB of RAM), Markdown notes by your coding agent (Claude Code, Codex, Gemini CLI, opencode)"
+readme = "README.md"
 requires-python = ">=3.10"
+keywords = ["meeting notes", "transcription", "speech-to-text", "parakeet", "whisper", "obsidian", "claude-code"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Multimedia :: Sound/Audio :: Speech",
+  "Topic :: Office/Business",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
@@ -16,6 +28,11 @@ dependencies = [
 [project.optional-dependencies]
 # Whisper on Intel GPU/NPU/CPU through OpenVINO (several hundred MB); the default Parakeet engine does not need it
 whisper = ["openvino-genai==2026.4.1.0"]
+
+[project.urls]
+Homepage = "https://github.com/PitBosch/taccuino"
+Issues = "https://github.com/PitBosch/taccuino/issues"
+Changelog = "https://github.com/PitBosch/taccuino/blob/master/CHANGELOG.md"
 
 [project.scripts]
 taccuino = "taccuino.cli:main"

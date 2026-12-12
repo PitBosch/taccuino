@@ -1,0 +1,19 @@
+name: Feature request
+description: An idea to make Taccuino better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Taccuino to do?
+  - type: textarea
+    id: ram
+    attributes:
+      label: Cost
+      description: Taccuino targets weak laptops with little free RAM. Would this need a new dependency or more memory?

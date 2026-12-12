@@ -1,0 +1,2 @@
+include native/whisper.cpp.commit native/whisper.cpp-taccuino.patch
+include LICENSE THIRD_PARTY_NOTICES.md
