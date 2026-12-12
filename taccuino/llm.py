@@ -12,19 +12,17 @@ Every LLM call of Taccuino goes through `run_llm`. The harness is chosen with th
 Presets are non-interactive, read-only (no shell, no file writes, no web) and, where the CLI has a stable alias for a
 small fast model, use it; otherwise they use the model the user configured in the harness itself (`llm_model` overrides).
 
-Flags were checked against the official documentation on 2026-12-12 (nothing but Claude Code is installed on the
-development machine, so NONE of the non-Claude presets was run against the real CLI):
-  - Codex CLI: docs "Non-interactive mode" (learn.chatgpt.com/docs/non-interactive-mode): `codex exec` reads the prompt
-    from stdin when `-` is given, runs in a read-only sandbox by default, `--skip-git-repo-check`; `-m/--model`;
-    `-c key=value` overrides (`web_search` = cached | live | disabled). Docs state no CLI version.
-  - Gemini CLI: docs/cli/cli-reference.md on the main branch: `-p/--prompt` ("appended to stdin input if provided",
-    forces non-interactive), `-m/--model` (aliases `pro`, `flash`, `flash-lite`), `-o/--output-format text`,
-    `--approval-mode plan` ("a strict, read-only mode", docs/reference/policy-engine.md). No version stated.
-  - opencode: `opencode run [message]`, `-m/--model provider/model`, `--agent`, `--format default|json` (opencode.ai
-    CLI docs and search results; the docs pages are in flux between the v1 `permission` and v2 `permissions` formats).
-    `OPENCODE_PERMISSION` (inline JSON permission config) is documented only in a translated docs page.
-    Reading the prompt from piped stdin is how the CLI behaves from memory, NOT confirmed from the docs.
-Only Claude Code was verified end to end.
+Flags checked on 2026-12-12 against the real CLIs (`--help`, config validation, the bundled code), not run against a
+logged-in account:
+  - Codex CLI 0.177.3: `codex exec [PROMPT]` reads stdin when the prompt is `-`; `--sandbox read-only`,
+    `--skip-git-repo-check`, `--ephemeral` (no session files), `-c web_search="disabled"` (validated by the CLI:
+    disabled | cached | indexed | live), `-m/--model`.
+  - Gemini CLI 0.73.0: `-p/--prompt` (headless, "appended to input on stdin"), `--approval-mode plan` ("read-only
+    mode"), `-o/--output-format text`, `-m/--model`.
+  - opencode 1.19.6: `opencode run [message..]` reads stdin when it is not a TTY and joins it to the message;
+    `--agent`, `--format default`, `-m provider/model`; the OPENCODE_PERMISSION env var (JSON) is merged into the
+    `permission` config.
+Claude Code is the one used and verified end to end.
 """
 from __future__ import annotations
 
@@ -69,8 +67,8 @@ def _claude(model: str, read_dir: bool, allow_tools: list[str] | None = None) ->
 
 
 def _codex(model: str, read_dir: bool) -> list[str]:
-    # "-" = prompt from stdin; the sandbox is read-only; web search off. Not --ephemeral: the docs say it needs a prompt argument.
-    args = ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-c", 'web_search="disabled"']
+    # "-" = prompt from stdin; read-only sandbox; web search off; no session files left behind
+    args = ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-c", 'web_search="disabled"']
     if model:
         args += ["--model", model]
     return args + ["-"]

@@ -170,13 +170,13 @@ any harness transcription still works, there are no notes. The prompt always goe
 | `llm` | command | default model |
 |---|---|---|
 | `claude` | `claude -p --output-format text --no-session-persistence --disallowedTools Bash Edit Write WebFetch WebSearch NotebookEdit --model haiku` | Haiku |
-| `codex` | `codex exec --sandbox read-only --skip-git-repo-check -c web_search="disabled" [--model M] -` | the one configured in Codex |
+| `codex` | `codex exec --sandbox read-only --skip-git-repo-check --ephemeral -c web_search="disabled" [--model M] -` | the one configured in Codex |
 | `gemini` | `gemini --approval-mode plan --output-format text --model flash -p "<short instruction>"` | `flash` |
 | `opencode` | `opencode run --agent plan --format default [--model provider/model]`, env `OPENCODE_PERMISSION={"edit":"deny","bash":"deny","webfetch":"deny"}` | the one configured in opencode |
 
-Only the Claude flags were verified against a real install. The others follow the official documentation (see the
-comments in `taccuino/llm.py`), were **not run against the real CLIs**, and may need adjusting for your version:
-use `llm = custom` if a preset does not fit. Tell facts from this table accordingly.
+Claude Code is used and verified end to end. The other presets were checked against the real CLIs (Codex 0.177.3,
+Gemini CLI 0.73.0, opencode 1.19.6: `--help`, config validation) but not run with a logged-in account: if a preset
+does not fit your version, use `llm = custom`.
 
 Folder choice: with Claude Code the model may read (Read/Glob/Grep only) inside the notes archive to see what each
 folder holds. The other harnesses cannot be confined to one folder, so they get no file access: Taccuino puts the list

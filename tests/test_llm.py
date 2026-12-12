@@ -70,7 +70,7 @@ class Harnesses(unittest.TestCase):
     def test_codex(self):
         llm.run_llm(self.settings(llm="codex", llm_bin=str(self.exe)), "the prompt")
         r = self.rec()
-        self.assertEqual(r["argv"], ["exec", "--sandbox", "read-only", "--skip-git-repo-check",
+        self.assertEqual(r["argv"], ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                                      "-c", 'web_search="disabled"', "-"])
         self.assertEqual(r["stdin"], "the prompt")
         llm.run_llm(self.settings(llm="codex", llm_bin=str(self.exe), llm_model="m1"), "x")
