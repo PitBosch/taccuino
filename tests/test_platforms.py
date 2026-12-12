@@ -11,7 +11,7 @@ from taccuino.platforms.windows.detect import _app_name, users_from_entries  # n
 
 INTERFACE = {"IS_WIN", "NO_WINDOW", "try_lock", "command", "data_dir", "documents_roots", "claude_exe_name", "harness_exe_names",
              "total_ram_gb", "set_priority", "native_platform", "cpu_simd", "system_language", "Recorder", "list_audio_devices", "mic_users", "install_service", "uninstall_service",
-             "ffmpeg_hint", "native_lib_name", "build_hint"}
+             "ffmpeg_hint", "native_lib_name", "build_hint", "tray_supported", "run_tray"}
 
 
 class Interface(unittest.TestCase):
@@ -59,6 +59,29 @@ class WindowsDetect(unittest.TestCase):
     def test_our_python_does_not_count(self):
         entries = [("C:#py#pythonw.exe", True, 5, 0)]
         self.assertEqual(users_from_entries(entries, [], own_exes={"c:\\py\\pythonw.exe"}), [])
+
+
+class Tray(unittest.TestCase):
+    def test_support_flags_and_linux_message(self):
+        self.assertFalse(linux.tray_supported)
+        self.assertTrue(windows.tray_supported)
+        with self.assertRaises(SystemExit) as e:
+            linux.run_tray(None)
+        self.assertIn("only available on Windows", str(e.exception))
+
+    def test_win32_structs_and_icon(self):
+        import ctypes
+        from taccuino.platforms.windows import tray
+        if ctypes.sizeof(ctypes.c_void_p) == 8 and ctypes.sizeof(ctypes.c_wchar) == 2 and ctypes.sizeof(ctypes.c_long) == 4:  # SDK sizes (64-bit Windows only)
+            self.assertEqual(ctypes.sizeof(tray.NOTIFYICONDATAW), 976)
+            self.assertEqual(ctypes.sizeof(tray.ICONINFO), 32)
+            self.assertEqual(ctypes.sizeof(tray.WNDCLASSW), 72)
+            self.assertEqual(ctypes.sizeof(tray.BITMAPINFOHEADER), 40)
+        px = tray.icon_pixels(tray.COLORS["recording"], 8)
+        self.assertEqual(len(px), 8 * 8 * 4)
+        self.assertEqual(px[0:4], bytes(4))                                # corner transparent
+        centre = px[(4 * 8 + 4) * 4:(4 * 8 + 4) * 4 + 4]
+        self.assertEqual((centre[2], centre[3]), (220, 255))              # red, opaque
 
 
 def node(i, **props):
