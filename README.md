@@ -101,7 +101,7 @@ Taccuino records **everyone in the call**, not only you. This is not legal advic
 - in many jurisdictions recording a conversation requires the consent of all participants, or of some of them;
 - in the EU the GDPR applies to recordings and transcripts of identifiable people;
 - **you** are responsible for informing the participants and for complying with local law and your employer's
-  policies. When a call must not be recorded: `taccuino skip` (or the tray menu on Windows) deletes it, `taccuino pause` holds automatic recording, `taccuino quit` stops the service, `taccuino config auto_detect false`
+  policies. When a call must not be recorded: `taccuino quit` stops the service, `taccuino config auto_detect false`
   turns off automatic recording.
 
 What stays where: the **audio** stays on your PC (`<data>/meetings/`, deleted after `keep_audio_days`); the
