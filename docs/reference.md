@@ -66,7 +66,8 @@ If the microphone is never released between two calls, the recording is a single
 it in the meeting note, section "My notes". If the note is an action it prepares a Jira task: **explicitly requested**
 ("n create task: …") it is created right away, **otherwise** it is proposed (`jira`, `jira ok 2` / `jira ok all`,
 `jira no 1`). Jira goes through the **Atlassian connector already connected to Claude Code** (no tokens in Taccuino;
-check with `claude mcp list`). Options: `jira_project`, `jira_issue_type`.
+check with `claude mcp list`). Jira is **Claude Code only**: with any other `llm` harness the Jira tasks stay among
+the proposals and Taccuino says so. Options: `jira_project`, `jira_issue_type`.
 
 ## Vocabularies
 
@@ -140,9 +141,14 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `language` | `it` (setup proposes the system's) | Whisper: `en`, or `auto` (not recommended: Whisper hallucinates in English on silence). Parakeet: the language plus English are allowed (`it` → `it,en`); `auto` = no restriction |
 | `live_transcribe` | true | false = no live transcript during the call (see `whisper-cpu`) |
 | `output_dir` | `Documents/Taccuino` | where the notes go (an Obsidian vault is fine) |
-| `exclude_folders` | `[]` | subfolders where Claude never files anything |
+| `exclude_folders` | `[]` | subfolders where the LLM never files anything |
 | `vocabulary`, `vault_path`, `vocab_refresh_days` | — / auto / 7 | see Vocabularies |
-| `claude_extra_prompt` | — | extra instructions for the notes |
+| `llm` | `claude` | harness that writes notes, titles, folders and corrections: `claude`, `codex`, `gemini`, `opencode`, `custom` (see [Harness](#harness)) |
+| `llm_command` | `[]` | with `llm = custom`: the command as a JSON list; the prompt goes on stdin, the answer is read from stdout |
+| `llm_model` | — | overrides the model (default: Haiku for Claude, `flash` for Gemini, the harness's own configured model otherwise) |
+| `llm_bin` | — | path of the `codex`/`gemini`/`opencode` executable (default: found on PATH) |
+| `claude_bin` | found on PATH | path of the `claude` executable |
+| `llm_extra_prompt` | — | extra instructions for the notes (`claude_extra_prompt`, its older name, is still read) |
 | `ignore_apps` | ffmpeg, obs… | apps that open the microphone without being meetings |
 | `start_delay` / `stop_delay` | 5 s / 20 s | detection hysteresis |
 | `min_meeting_seconds` | 60 | below this duration the recording is discarded |
@@ -152,6 +158,36 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correction and notes during the call (0 = only at the end / never) |
 | `live_speakers` / `speaker_threshold` | true / 0.55 | distinct "Call A/B…" voices in the live transcript; similarity threshold (higher = more voices) |
 | `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
+
+## Harness
+
+Notes, titles, folder choice and live corrections are written by a coding-agent CLI run headless (`taccuino setup`
+installs nothing: it picks Claude Code if it is on PATH, else the first of codex, gemini, opencode; override with
+`taccuino setup --llm NAME` or `taccuino config llm NAME`; `taccuino doctor` shows the harness and its version). Without
+any harness transcription still works, there are no notes. The prompt always goes on stdin. Presets run read-only
+(no shell, no file writes, no web):
+
+| `llm` | command | default model |
+|---|---|---|
+| `claude` | `claude -p --output-format text --no-session-persistence --disallowedTools Bash Edit Write WebFetch WebSearch NotebookEdit --model haiku` | Haiku |
+| `codex` | `codex exec --sandbox read-only --skip-git-repo-check -c web_search="disabled" [--model M] -` | the one configured in Codex |
+| `gemini` | `gemini --approval-mode plan --output-format text --model flash -p "<short instruction>"` | `flash` |
+| `opencode` | `opencode run --agent plan --format default [--model provider/model]`, env `OPENCODE_PERMISSION={"edit":"deny","bash":"deny","webfetch":"deny"}` | the one configured in opencode |
+
+Only the Claude flags were verified against a real install. The others follow the official documentation (see the
+comments in `taccuino/llm.py`), were **not run against the real CLIs**, and may need adjusting for your version:
+use `llm = custom` if a preset does not fit. Tell facts from this table accordingly.
+
+Folder choice: with Claude Code the model may read (Read/Glob/Grep only) inside the notes archive to see what each
+folder holds. The other harnesses cannot be confined to one folder, so they get no file access: Taccuino puts the list
+of folders in the prompt instead. Jira needs Claude Code's MCP connectors and is Claude only.
+
+Custom example (any program that reads the prompt on stdin and prints the answer):
+
+```
+taccuino config llm custom
+taccuino config llm_command '["/usr/local/bin/my-llm", "--quiet", "--model", "small"]'
+```
 
 ## Models
 
@@ -265,6 +301,6 @@ call voices in the live transcript); downloaded with `taccuino download` or `tac
   `transcript.json`, `notes.txt`, `meta.json` (title, folder and reason, apps, split).
   `<data>` = `%LOCALAPPDATA%\taccuino` on Windows, `~/.local/share/taccuino` on Linux (or `TACCUINO_HOME`).
 - `<output_dir>/…/*.md`: final notes.
-- Only the transcript text goes to the cloud, sent to Claude through Claude Code. The audio stays on the PC.
+- Only the transcript text goes to the cloud, sent to the provider of your harness (Anthropic with Claude Code, the default). The audio stays on the PC.
 - Recording other people may need their consent (and the GDPR applies in the EU): see
   [Recording and consent](../README.md#recording-and-consent).

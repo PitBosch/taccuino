@@ -12,7 +12,7 @@ It runs on **Windows** and **Linux** and transcribes locally with one of two eng
   real calls its transcript is as good;
 - **Whisper** large-v3-turbo on an Intel GPU (OpenVINO), the alternative: ~1–2 GB of RAM.
 
-Haiku, through Claude Code (`claude -p --model haiku`), reviews the text with your vocabulary and writes the notes.
+Haiku, through Claude Code by default (`claude -p --model haiku`; other harnesses: see [Harness](docs/reference.md#harness)), reviews the text with your vocabulary and writes the notes.
 
 1. A service keeps listening. When an app (Teams, Meet, Zoom, Slack…) opens the microphone, it records
    **microphone + system audio** on two channels. When the app releases it, recording stops.
@@ -38,7 +38,7 @@ Haiku writes the notes in the language spoken in the meeting; the program itself
 |---|---|
 | operating system | Windows 10/11 (tested on Windows 11), or Linux with PipeWire (and pipewire-pulse) |
 | Python | ≥ 3.10 (3.12 recommended) |
-| **Claude Code** | installed and **logged in** (`claude -p "hello"` must answer); it needs a Claude subscription/account. **Without it no notes, titles, folder choice or corrections are produced**: transcription still works, locally |
+| **A coding-agent harness** | Claude Code (default, Haiku), Codex CLI, Gemini CLI, opencode or a custom command, installed and **logged in** (`claude -p "hello"` must answer); see [Harness](docs/reference.md#harness). **Without one no notes, titles, folder choice or corrections are produced**: transcription still works, locally. Jira needs Claude Code |
 | ffmpeg | `ffmpeg` and `ffprobe` in the PATH (external program, not bundled) |
 | CPU (Parakeet, the default) | x86-64 with AVX2 (AVX512 is faster) |
 | RAM and disk | Parakeet: ~230 MB of RAM live (peak ~370 MB on the final note), ~340 MB on disk. Whisper turbo int8: ~1–2 GB of RAM, ~830 MB on disk |

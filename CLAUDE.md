@@ -3,7 +3,7 @@
 Always-on meeting recorder (Windows and Linux): daemon + live worker + console/TUI + pipeline. Transcribes with
 Parakeet (whisper.cpp on the CPU, `native/`, the default: ~230 MB of RAM, as good as Whisper on real calls) or
 Whisper (OpenVINO GenAI, Intel GPU/NPU/CPU, the alternative); notes,
-titles, folder choice and corrections are done by Haiku via `claude -p`. For installation see `claude_install.md`;
+titles, folder choice and corrections are done by a coding-agent harness run headless (default Claude Code, Haiku, `claude -p`; also codex, gemini, opencode or a custom command: `llm.py`). For installation see `claude_install.md`;
 for usage `README.md` and `docs/`.
 
 ## Golden rule: OS-dependent code lives only in `taccuino/platforms/`
@@ -24,7 +24,8 @@ for usage `README.md` and `docs/`.
 | `live.py`, `live_worker.py` | streaming transcription (`LiveTranscript`), Haiku corrections (`Cleaner`, voice names too), live notes (`LiveNotes`) |
 | `speakers.py` | "Call A/B…" voices in the live transcript: lightweight wespeaker embedding + online clustering (`live.speakers.json`) |
 | `pipeline.py` | `process_meeting`: final note; `resummarize` |
-| `summarize.py` | `run_claude`, note prompt, `choose_folder`, `existing_folders` |
+| `llm.py` | `run_llm`: harness presets (claude, codex, gemini, opencode, custom), detection |
+| `summarize.py` | note prompt, `choose_folder`, `existing_folders` |
 | `split.py` | splitting recordings that hold several meetings (Haiku, manual, live) |
 | `engines.py` | `make_asr` → `ASR` (OpenVINO, retry on lost device), `ParakeetASR` or `WhisperCppASR` (whisper.cpp); `Diarizer` |
 | `native.py`, `native/` | `install()`: prebuilt library from the release `native-<source_id>` (`.github/workflows/native.yml`), else `taccuino parakeet-build`: whisper.cpp at the pinned commit + `whisper.cpp-taccuino.patch` (weight streaming for Parakeet and Whisper in `src/tq-weight-stream.h`, `taccuino-asr` library with `tq_version`; bump `LIB_VERSION` with it; Parakeet language restriction and vocabulary bonus in the decoder) |
@@ -58,7 +59,7 @@ python -m taccuino.cli doctor                 # diagnosis of the machine
   versions (commands, "Io" label, `Vocabolario.md`, Haiku keywords such as `TITOLO`/`CARTELLA`, saved Jira proposals):
   `tests/test_compat.py`. Files always in UTF-8.
 - **Privacy**: no client data, person names or personal paths in the repo, tests or examples. The `Vocabulary.md`
-  files live in the user's KB, **never** in the repo. Only text goes to the cloud, through Claude Code.
+  files live in the user's KB, **never** in the repo. Only text goes to the cloud, through the configured harness.
 - **No sounds**: Taccuino only records, it never plays audio.
 - **One ASR model in RAM**. On a device error (`DEVICE_LOST`) Whisper reloads on the same device and retries (max 2);
   **no automatic fallback to another device** (deliberate choice). Parakeet is the default profile; the NPU is never
