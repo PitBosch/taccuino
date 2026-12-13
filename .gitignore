@@ -5,3 +5,4 @@ __pycache__/
 .claude/
 kernel.errors.txt
 calibration/
+site/_site/

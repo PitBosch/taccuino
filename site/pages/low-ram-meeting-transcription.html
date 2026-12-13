@@ -1,0 +1,43 @@
+title: Live meeting transcription on a low-RAM laptop, no GPU | Taccuino
+description: Taccuino transcribes meetings live on a laptop CPU in 305 MB of RAM at peak, by streaming the speech model's encoder weights from disk. Built for corporate laptops with 16 GB already taken by Teams and Chrome.
+path: low-ram-meeting-transcription/
+
+<div class="article">
+<p class="label">Performance</p>
+<h1>Live transcription on the laptop <em>IT gave you</em></h1>
+<p class="lead">Integrated GPU, 16 GB of RAM already eaten by Teams, Outlook, Chrome and the antivirus, no admin rights.
+Taccuino is designed for that machine: live transcription in <b>305 MB at peak</b>, on the CPU.</p>
+
+<table>
+<tr><th>What Taccuino is doing</th><th>RAM (measured)</th></tr>
+<tr><td>Waiting for a call (all day)</td><td>25 MB</td></tr>
+<tr><td>Live transcription</td><td>~190 MB typical, 305 MB peak</td></tr>
+<tr><td>Writing the note</td><td>~130 MB, for a few seconds</td></tr>
+</table>
+<p class="small">i5-1145G7, Iris Xe, 16 GB; sum of all Taccuino processes, PSS sampled every 0.5 s.</p>
+
+<h2>How it stays under 300 MB</h2>
+<ul>
+<li><b>Encoder weights streamed from disk.</b> A patch to whisper.cpp keeps the large encoder matrices on the SSD and
+reads them layer by layer while the previous layer is computed. Same model, same 30 s of audio: 587 MB → 305 MB.</li>
+<li><b>Parakeet TDT 0.6B v3</b>, 4-bit: 25 European languages, about as accurate as Whisper on real calls.</li>
+<li><b>One model in RAM</b>, nothing else resident: no browser engine, no local LLM.</li>
+<li><b>Prebuilt library</b> for AVX2 and AVX512 CPUs: no compiler on your machine.</li>
+</ul>
+
+<h2>Does it cost accuracy?</h2>
+<table>
+<tr><th>English test set</th><th>Taccuino's Parakeet</th><th>Full precision (NVIDIA)</th></tr>
+<tr><td>LibriSpeech test-clean</td><td>1.81% WER</td><td>1.93%</td></tr>
+<tr><td>LibriSpeech test-other</td><td>3.74% WER</td><td>3.59%</td></tr>
+<tr><td>FLEURS en_us</td><td>6.61% WER</td><td>4.85%</td></tr>
+</table>
+<p class="small">200 random utterances per set; methodology and all numbers in the
+<a href="{REPO}#does-squeezing-it-cost-accuracy">README</a> and <a href="{REPO}/blob/master/docs/reference.md#models">reference</a>.</p>
+<div class="paper"><p class="label">Install</p>
+<p><b>Windows</b> (PowerShell, no admin rights):</p>
+<pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+<p><b>Linux</b> (PipeWire):</p>
+<pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+<p class="small">Then <code>taccuino doctor</code>. Source code and docs: <a href="{REPO}">github.com/PitBosch/taccuino</a>.</p></div>
+</div>

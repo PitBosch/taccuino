@@ -1,0 +1,35 @@
+title: AI meeting notes on Linux: automatic transcription and summaries | Taccuino
+description: Taccuino brings automatic AI meeting notes to Linux: it detects calls through PipeWire, transcribes them locally on the CPU and writes a Markdown summary with your AI agent. Free and open source.
+path: linux-meeting-notes/
+
+<div class="article">
+<p class="label">Linux</p>
+<h1>AI meeting notes <em>on Linux</em></h1>
+<p class="lead">Most AI notetakers ship for macOS and Windows and leave Linux users with browser bots. Taccuino is a
+native background service for Linux (and Windows) that records your calls, transcribes them on your CPU and writes the
+notes with the AI agent you already use.</p>
+
+<h2>How it works on Linux</h2>
+<ul>
+<li><b>PipeWire</b> tells Taccuino when an application opens the microphone: Teams for Linux, Zoom, Slack, a browser
+tab with Google Meet or Jitsi. Recording starts and stops on its own.</li>
+<li>It records your microphone and the system audio on two channels, so your voice and the remote voices stay apart.</li>
+<li>A <b>systemd user service</b> starts it at login. No root needed.</li>
+<li>Transcription runs locally with Parakeet on whisper.cpp, ~190 MB typical and 305 MB peak, no GPU.</li>
+<li>At the end, a headless coding agent (Claude Code, Codex, Gemini CLI, opencode, or a local model through any
+command) writes the note as Markdown.</li>
+</ul>
+
+<h2>Daily use</h2>
+<pre data-copy><code>taccuino status                  # listening / recording / paused
+taccuino                         # console: live transcript, questions, recap
+taccuino start "1:1 with Alex"   # manual recording for in-person meetings
+taccuino pause 1h | resume | skip</code></pre>
+<div class="paper"><p class="label">Install</p>
+<p><b>Windows</b> (PowerShell, no admin rights):</p>
+<pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+<p><b>Linux</b> (PipeWire):</p>
+<pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+<p class="small">Then <code>taccuino doctor</code>. Source code and docs: <a href="{REPO}">github.com/PitBosch/taccuino</a>.</p></div>
+<p class="small">Linux details: <a href="{REPO}/blob/master/docs/linux/README.md">docs/linux</a>.</p>
+</div>
