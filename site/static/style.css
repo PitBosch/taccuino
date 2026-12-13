@@ -61,7 +61,7 @@ h1 em, h2 em { color: var(--red); }
 .notebook { position: relative; background: var(--cover); border-radius: 22px; padding: 14px 14px 14px 22px; box-shadow: 0 30px 60px rgba(28, 27, 25, .25); }
 .notebook::after { content: ""; position: absolute; top: -6px; bottom: -6px; right: 34px; width: 12px; background: var(--red); border-radius: 3px; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
 .notebook img, .notebook video { display: block; width: 100%; height: auto; border-radius: 10px; }
-.notebook.reel { max-width: 400px; justify-self: center; width: 100%; }
+.notebook.reel { max-width: 500px; justify-self: center; width: 100%; }
 
 /* paper cards */
 .paper { background: var(--paper-light); border: 1px solid var(--rule); border-radius: 14px; padding: 28px; box-shadow: 0 12px 30px rgba(28, 27, 25, .08); }
