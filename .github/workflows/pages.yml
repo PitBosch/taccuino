@@ -30,3 +30,6 @@ jobs:
           path: site/_site
       - id: deploy
         uses: actions/deploy-pages@v4
+      - name: notify IndexNow (Bing and others)
+        run: python site/indexnow.py
+        continue-on-error: true
