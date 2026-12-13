@@ -20,7 +20,7 @@ def main() -> int:
     key_file = next((ROOT / "root").glob("*.txt"))
     key = key_file.read_text().strip()
     urls = re.findall(r"<loc>(.+?)</loc>", (ROOT / "_site" / "sitemap.xml").read_text(encoding="utf-8"))
-    base = urls[0].rstrip("/")
+    base = min(urls, key=len).rstrip("/")  # the home page: the key file sits next to it
     body = {"host": re.sub(r"^https?://([^/]+).*", r"\1", base), "key": key,
             "keyLocation": f"{base}/{key_file.name}", "urlList": urls}
     req = urllib.request.Request("https://api.indexnow.org/indexnow", data=json.dumps(body).encode(),
