@@ -1,0 +1,49 @@
+title: A free, open-source Granola alternative for Windows and Linux | Taccuino
+description: Looking for a free Granola alternative that runs on Windows or Linux, keeps the audio on your PC and writes Markdown notes into Obsidian? Taccuino is open source and uses the AI agent you already have.
+path: granola-alternative/
+
+<div class="article">
+<p class="label">Alternatives</p>
+<h1>A free, open-source <em>Granola alternative</em> for Windows and Linux</h1>
+<p class="lead">Granola made bot-free AI meeting notes popular: it listens to your computer's audio instead of sending a
+bot into the call. Taccuino works the same way, but it is open source, free, runs on Linux too, and writes plain
+Markdown files into your own notes folder.</p>
+
+<h2>Side by side</h2>
+<table>
+<tr><th></th><th>Taccuino</th><th>Granola</th></tr>
+<tr><td>Price</td><td class="hl">Free, open source (MIT)</td><td>Free plan with limits; paid plans (from $14 per user per month at the time of writing)</td></tr>
+<tr><td>Platforms</td><td class="hl">Windows 10/11, Linux</td><td>macOS, Windows, iOS, Android; no Linux app that we could find</td></tr>
+<tr><td>Bot in the call</td><td>No</td><td>No</td></tr>
+<tr><td>Audio</td><td>Transcribed locally on your CPU; the audio stays on your PC</td><td>Granola says it does not store recordings (<a href="https://www.granola.ai/llms.txt">source</a>)</td></tr>
+<tr><td>Who writes the notes</td><td>Your own coding agent (Claude Code, Codex, Gemini CLI, opencode) or a local model</td><td>Granola's built-in AI</td></tr>
+<tr><td>Where notes live</td><td>Markdown files in your folder or Obsidian vault</td><td>In the Granola app</td></tr>
+</table>
+<p class="small">Granola details from its public website and pricing page as of December 2026; check
+<a href="https://www.granola.ai/">granola.ai</a> for the current terms. Corrections welcome in a
+<a href="{REPO}/issues">GitHub issue</a>.</p>
+
+<h2>When Taccuino fits</h2>
+<p>You are on <b>Linux</b>, or on a Windows work laptop with little RAM to spare. You want the <b>audio to stay on your
+machine</b>. You already pay for Claude, ChatGPT or Gemini and use their coding agent. Your notes live in
+<b>Obsidian</b> or any folder of Markdown files, and you would rather own plain files than another app.</p>
+
+<h2>When Granola is the better choice</h2>
+<p>You are on a Mac or want a phone app, you want a polished app with no setup, or you share notes with a team inside the
+same product. Taccuino is a small tool for people comfortable with
+a one-line install and a terminal.</p>
+
+<h2>What you get with Taccuino</h2>
+<ul>
+<li>Live transcript in a console during the call, with questions and recaps.</li>
+<li>At the end: summary, decisions, action items, participants and the full transcript in one Markdown note.</li>
+<li>The note is filed in the right subfolder of your archive, with the reason written in the note.</li>
+<li>25 MB while idle, ~190 MB typical and 305 MB peak while transcribing, no GPU.</li>
+</ul>
+<div class="paper"><p class="label">Install</p>
+<p><b>Windows</b> (PowerShell, no admin rights):</p>
+<pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+<p><b>Linux</b> (PipeWire):</p>
+<pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+<p class="small">Then <code>taccuino doctor</code>. Source code and docs: <a href="{REPO}">github.com/PitBosch/taccuino</a>.</p></div>
+</div>

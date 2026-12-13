@@ -1,0 +1,127 @@
+title: Taccuino: free, open-source AI meeting notes for Windows and Linux
+description: An always-on meeting recorder for Windows and Linux. Live transcription on your CPU in under 300 MB of RAM, Markdown notes written by Claude Code, Codex or any agent, filed in your Obsidian vault. No bot in the call.
+path:
+jsonld: <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","name":"Taccuino","description":"Always-on meeting recorder for Windows and Linux: local live transcription on the CPU, Markdown meeting notes written by a coding agent (Claude Code, Codex, Gemini CLI, opencode or a local model), no bot in the call.","applicationCategory":"BusinessApplication","operatingSystem":"Windows 10, Windows 11, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","downloadUrl":"https://github.com/PitBosch/taccuino/releases/latest","codeRepository":"https://github.com/PitBosch/taccuino"},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is Taccuino free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Taccuino is free and open source under the MIT license. The notes are written by the coding agent you already use (for example Claude Code on your Claude plan), or by a local model at no cost."}},{"@type":"Question","name":"Does a bot join the meeting?","acceptedAnswer":{"@type":"Answer","text":"No. Taccuino records your own microphone and the call audio on your computer, so no bot joins and nobody is notified. You must tell the participants yourself."}},{"@type":"Question","name":"Does it work on Linux?","acceptedAnswer":{"@type":"Answer","text":"Yes. Taccuino runs on Linux with PipeWire and on Windows 10 and 11. macOS is not supported yet."}},{"@type":"Question","name":"Where does my audio go?","acceptedAnswer":{"@type":"Answer","text":"The audio never leaves your computer: transcription runs locally on the CPU. Only the transcript text goes to the model behind your coding agent, or nowhere if you use a local model."}},{"@type":"Question","name":"How much RAM does it use?","acceptedAnswer":{"@type":"Answer","text":"Measured on an i5-1145G7 laptop with 16 GB: 25 MB while waiting for a call, about 190 MB typical and 305 MB peak during live transcription, no GPU needed."}}]}]}</script>
+
+<section class="hero">
+  <div>
+    <p class="hand">your call just ended…</p>
+    <h1>The notes are <em>already written.</em></h1>
+    <p class="lead">Taccuino is a free, open-source meeting recorder for <b>Windows and Linux</b>. It notices when a call
+      starts, transcribes it live on your CPU in under 300 MB of RAM, and when the call ends the coding agent you already
+      use writes the note and files it in the right folder of your Obsidian vault. <b>No bot joins the call.</b></p>
+    <div class="cta">
+      <a class="btn" href="#install">Install in one line</a>
+      <a class="btn ghost" href="{REPO}">View on GitHub</a>
+    </div>
+    <div class="badges"><span>Free &amp; open source (MIT)</span><span>Windows &amp; Linux</span><span>Plain Markdown</span><span>No GPU needed</span></div>
+  </div>
+  <div class="notebook"><img src="static/demo.gif" width="900" height="615" alt="Taccuino demo: a call starts, the live transcript streams in the console, then the Markdown note is filed in the right project folder"></div>
+</section>
+
+<section id="how">
+  <p class="label">How it works</p>
+  <h2>From call to note, <em>without lifting a finger.</em></h2>
+  <div class="steps">
+    <div class="paper tape"><b>1</b><h3>It starts by itself</h3><p>When any app opens the microphone (Teams, Meet, Zoom, Slack…) Taccuino records your mic and the call audio. It stops when the call ends.</p></div>
+    <div class="paper tape"><b>2</b><h3>Live transcript</h3><p>Transcribed locally on the CPU with Parakeet. Remote voices are told apart and named when it becomes clear who is who.</p></div>
+    <div class="paper tape"><b>3</b><h3>Ask during the call</h3><p>Type a question (“what did Sam say about the crashes?”), ask for a recap of the last minutes, or jot your own notes.</p></div>
+    <div class="paper tape"><b>4</b><h3>The note, filed</h3><p>Summary, decisions, action items and participants, written by your agent and saved as Markdown in the folder it belongs to.</p></div>
+  </div>
+</section>
+
+<section id="install">
+  <p class="label">Install</p>
+  <h2>One line. <em>No admin rights.</em></h2>
+  <p class="lead">The script installs a private Python, Taccuino, the transcription model and a service that starts at login.
+    Run it again to upgrade. Read it first if you like: <a href="{REPO}/blob/master/install.ps1">install.ps1</a> ·
+    <a href="{REPO}/blob/master/install.sh">install.sh</a>.</p>
+  <div class="tabs">
+    <div role="tablist">
+      <button role="tab" aria-selected="true" aria-controls="tab-win">Windows</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-linux">Linux</button>
+    </div>
+    <div id="tab-win">
+      <pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+      <p class="small">PowerShell, Windows 10/11. Or download <code>Install-Taccuino.cmd</code> from the
+        <a href="{REPO}/releases/latest">latest release</a> and double-click it.</p>
+    </div>
+    <div id="tab-linux" hidden>
+      <pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+      <p class="small">Linux with PipeWire (most current distributions).</p>
+    </div>
+  </div>
+  <p>Then check everything and open the console:</p>
+  <pre data-copy><code>taccuino doctor     <span class="c"># checks the machine, the model and your agent</span>
+taccuino            <span class="c"># the console on the meeting in progress</span></code></pre>
+  <p class="small">Requirements: x86-64 CPU with AVX2, under 1 GB of disk. For the notes, a coding agent logged in
+    (Claude Code, Codex, Gemini CLI, opencode) or a local model; without one, transcription still works.
+    Uninstall with <code>-Uninstall</code> / <code>--uninstall</code>: your notes are kept.</p>
+</section>
+
+<section>
+  <div class="two">
+    <div>
+      <p class="label">Built for the laptop IT gave you</p>
+      <div class="big">305<small> MB</small></div>
+      <p class="lead">peak RAM during live transcription, measured. No Electron, no bundled browser, no GPU.</p>
+      <p class="small">Encoder weights are streamed from disk layer by layer by our whisper.cpp patch:
+        <a href="low-ram-meeting-transcription/">how it stays this small</a>.</p>
+    </div>
+    <table>
+      <tr><th>What Taccuino is doing</th><th>RAM</th></tr>
+      <tr><td>Waiting for a call (all day)</td><td><b>25 MB</b></td></tr>
+      <tr><td>Live transcription during the call</td><td><b>~190 MB</b> typical, <b>305 MB</b> peak</td></tr>
+      <tr><td>Writing the note at the end</td><td>~130 MB, for a few seconds</td></tr>
+    </table>
+  </div>
+  <p class="small">i5-1145G7, Iris Xe, 16 GB; sum of all Taccuino processes, PSS sampled every 0.5 s.</p>
+</section>
+
+<section>
+  <div class="two">
+    <div class="paper ruled">
+      <p class="label">Your agent, your model</p>
+      <h3>Notes by the agent you already use</h3>
+      <p>Claude Code (default, Haiku), OpenAI Codex, Gemini CLI, opencode, or any command that reads a prompt and prints
+        an answer, including a local model in Ollama. It runs read-only: no shell, no file writes, no web.</p>
+    </div>
+    <div class="paper ruled">
+      <p class="label">Your vault</p>
+      <h3>Filed where it belongs</h3>
+      <p>The agent reads your notes folder (read only) to choose the right subfolder and says why in the note. Names
+        from your vault (titles, links, aliases, tags) teach it how to spell your people and projects.
+        <a href="obsidian-meeting-notes/">More on Obsidian</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <p class="label">Privacy and consent</p>
+  <h2>Your audio <em>never leaves your PC.</em></h2>
+  <div class="two">
+    <p>Transcription runs locally. Only the transcript text goes to the model behind your agent, under your account's
+      terms, or nowhere at all with a local model. No account, no telemetry.</p>
+    <p class="note">Taccuino records everyone in the call. Tell the participants, and follow your local law and your
+      employer's policies. <code>taccuino skip</code> and <code>taccuino pause 1h</code> are there for calls that must
+      not be recorded.</p>
+  </div>
+</section>
+
+<section id="faq">
+  <p class="label">FAQ</p>
+  <h2>Questions</h2>
+  <details><summary>Is it really free?</summary><p>Yes, MIT-licensed. The notes use the coding agent you already have
+    (for example Claude Code on your Claude plan, a handful of short Haiku calls per meeting), or a local model at no
+    cost.</p></details>
+  <details><summary>Does a bot join the meeting?</summary><p>No. It records your own microphone and the call audio on
+    your computer, so nobody is notified: that is why you must tell people yourself.</p></details>
+  <details><summary>Which call apps does it work with?</summary><p>Any app that uses the microphone: Teams, Google Meet,
+    Zoom, Slack, Webex, a phone app… Detection is based on the microphone, not on a plugin.</p></details>
+  <details><summary>Can the notes be 100% local?</summary><p>Yes: set a local command such as a small model in Ollama.
+    It needs the RAM that Taccuino otherwise saves you, and it is slower on a laptop CPU.</p></details>
+  <details><summary>Which languages?</summary><p>Parakeet transcribes 25 European languages, including English, Italian,
+    Spanish, French and German. The note is written in the language spoken in the meeting.</p></details>
+  <details><summary>Mac?</summary><p>Not yet. The platform layer is ready for it:
+    <a href="{REPO}/issues/3">help wanted</a>.</p></details>
+</section>

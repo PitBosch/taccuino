@@ -1,0 +1,36 @@
+title: Automatic meeting notes in Obsidian, filed in the right folder | Taccuino
+description: Taccuino records your calls, transcribes them locally and writes a Markdown meeting note straight into your Obsidian vault, choosing the folder by reading what is already there. No plugin, no bot.
+path: obsidian-meeting-notes/
+
+<div class="article">
+<p class="label">Obsidian</p>
+<h1>Meeting notes that <em>file themselves</em> in your Obsidian vault</h1>
+<p class="lead">No plugin and no meeting bot. Taccuino runs in the background, and when a call ends a Markdown note
+appears in the right folder of your vault: summary, decisions, action items, participants, your own notes and the
+full transcript.</p>
+
+<h2>It picks the folder by reading your vault</h2>
+<p>The AI agent may only <b>read</b> inside your notes folder (Read, Glob, Grep; no writes, no shell). It looks at what
+each candidate folder actually holds and picks the one the meeting belongs to, then writes one line in the note saying
+which folder and why. If you move the note by hand, later re-runs leave it where you put it.</p>
+
+<h2>Your vault teaches it your vocabulary</h2>
+<p>Names of people, projects, clients and jargon are collected from your note titles, <code>[[links]]</code>, aliases,
+tags and frontmatter, so they come out spelled right. The text of your notes stays on your computer: only that list of
+candidate terms is sent to the model to pick the useful ones. Add a <code>Vocabulary.md</code> to a project folder for
+terms specific to it.</p>
+
+<h2>Just files</h2>
+<p>One <code>.md</code> per meeting. A provisional note appears while the call is still going and is replaced by the
+final one. Works with any folder of Markdown files, not only Obsidian: Logseq, VS Code, grep.</p>
+
+<h2>Set it up</h2>
+<pre data-copy><code>taccuino config output_dir "~/Documents/MyVault/Meetings"   # where notes go
+taccuino vocabulary                                         # build the vocabulary from your vault</code></pre>
+<div class="paper"><p class="label">Install</p>
+<p><b>Windows</b> (PowerShell, no admin rights):</p>
+<pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+<p><b>Linux</b> (PipeWire):</p>
+<pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+<p class="small">Then <code>taccuino doctor</code>. Source code and docs: <a href="{REPO}">github.com/PitBosch/taccuino</a>.</p></div>
+</div>

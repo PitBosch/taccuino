@@ -1,0 +1,33 @@
+title: AI meeting notes without a bot joining the call | Taccuino
+description: Taccuino takes AI meeting notes without a bot: it records your own microphone and call audio on your computer, transcribes locally and writes the summary with your AI agent. Works with Teams, Meet, Zoom and Slack.
+path: meeting-notes-without-bot/
+
+<div class="article">
+<p class="label">No bot</p>
+<h1>AI meeting notes <em>without a bot</em> in the call</h1>
+<p class="lead">Notetaker bots join as an extra participant, need admin approval in many companies and make everyone
+wonder who “Notetaker” is. Taccuino never joins the call: it captures the audio on your own computer.</p>
+
+<h2>How it captures the call</h2>
+<ul>
+<li>It watches which application uses the microphone. When Teams, Meet, Zoom, Slack or any other app opens it, Taccuino
+starts recording; when the app lets go, it stops.</li>
+<li>It records your microphone and the system output (what you hear) on two channels.</li>
+<li>Nothing is installed in the call app and no calendar access is needed.</li>
+</ul>
+
+<h2>The catch: you have to tell people</h2>
+<p class="note">With no bot, nobody is notified automatically. In many places recording requires the consent of the
+participants, and in the EU the GDPR applies to recordings and transcripts. Tell people, follow your employer's
+policy, and use <code>taccuino skip</code> or <code>taccuino pause</code> for calls that must not be recorded.</p>
+
+<h2>Where the data goes</h2>
+<p>The audio stays on your computer and is deleted after a configurable number of days. The transcript text goes to the
+model behind your AI agent, or nowhere if you use a local model.</p>
+<div class="paper"><p class="label">Install</p>
+<p><b>Windows</b> (PowerShell, no admin rights):</p>
+<pre data-copy><code>powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/PitBosch/taccuino/master/install.ps1 | iex"</code></pre>
+<p><b>Linux</b> (PipeWire):</p>
+<pre data-copy><code>curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh | sh</code></pre>
+<p class="small">Then <code>taccuino doctor</code>. Source code and docs: <a href="{REPO}">github.com/PitBosch/taccuino</a>.</p></div>
+</div>
