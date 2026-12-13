@@ -5,7 +5,8 @@
 
 Each file in site/pages/ is an HTML fragment that starts with a header of `key: value` lines (title, description,
 path, and optionally h1 for the <title> override), an empty line, then the body. The layout (head, nav, footer)
-lives here, so a change to it is made once. Static files are copied from site/static/ as they are.
+lives here, so a change to it is made once. Static files are copied from site/static/ as they are, and the files in
+site/root/ (verification files) to the root of the site.
 """
 from __future__ import annotations
 
@@ -134,6 +135,8 @@ def main() -> None:
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         + "".join(f"  <url><loc>{u}</loc><lastmod>{today}</lastmod></url>\n" for u in urls) + "</urlset>\n",
         encoding="utf-8")
+    for f in (ROOT / "root").glob("*"):  # verification files (IndexNow key, search consoles) served as they are
+        shutil.copy(f, OUT / f.name)
     (OUT / ".nojekyll").write_text("")
     print(f"built {len(urls)} pages into {OUT}")
 
