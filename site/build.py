@@ -34,7 +34,7 @@ def parse(p: Path) -> tuple[dict, str]:
 def layout(meta: dict, body: str, rel: str) -> str:
     url = BASE + "/" + meta["path"]
     t, d = html.escape(meta["title"]), html.escape(meta["description"])
-    extra = meta.get("jsonld", "")
+    extra = meta.get("jsonld", "") + "\n" + meta.get("head", "")  # head: extra tags, e.g. site verification
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
