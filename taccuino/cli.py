@@ -24,6 +24,7 @@
   taccuino vocabulary [--show]    Haiku builds the vocabulary (names, projects, terms) from the Obsidian vault
   taccuino process FILE|DIR       processes an audio/video file or a meeting folder
   taccuino summarize DIR          regenerates only the LLM's notes
+  taccuino export MEETING --srt|--vtt  exports the live transcript as subtitles
   taccuino list                   latest processed meetings
   taccuino devices                OpenVINO devices and audio sources
   taccuino doctor                 checks requirements and configuration (read-only)
@@ -118,12 +119,29 @@ def main(argv=None):
     p = sub.add_parser("process"); p.add_argument("path"); p.add_argument("--title", default="")
     p.add_argument("--no-summary", action="store_true")
     sub.add_parser("summarize").add_argument("dir")
+    ex = sub.add_parser("export", help="export the live transcript as subtitles")
+    ex.add_argument("dir", metavar="MEETING", help="meeting folder path or ID")
+    formats = ex.add_mutually_exclusive_group(required=True)
+    formats.add_argument("--srt", action="store_true", help="write SubRip subtitles")
+    formats.add_argument("--vtt", action="store_true", help="write WebVTT subtitles")
     c = sub.add_parser("config"); c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
     a = ap.parse_args(argv)
     a.cmd = ALIASES.get(a.cmd, a.cmd)
     if IS_WIN and not sys.flags.utf8_mode and a.cmd not in ("daemon", "process"):
         print("⚠ Python is not in UTF-8 mode: run `setx PYTHONUTF8 1` once and reopen the terminal "
               "(otherwise accents and notes can get garbled).", file=sys.stderr)
+    if a.cmd == "export":
+        from .subtitles import export_subtitles
+        mdir = Path(a.dir).expanduser()
+        if not mdir.is_absolute() and not mdir.exists():
+            mdir = MEETINGS_DIR / a.dir
+        try:
+            print(export_subtitles(mdir, webvtt=a.vtt))
+        except FileExistsError as e:
+            sys.exit(f"Subtitle file already exists: {e.filename}")
+        except (OSError, ValueError) as e:
+            sys.exit(str(e))
+        return
     if a.profile:
         os.environ["TACCUINO_PROFILE"] = a.profile
     if a.cmd == "daemon":
