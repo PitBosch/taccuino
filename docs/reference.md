@@ -155,11 +155,16 @@ taccuino status | start [title] | stop | pause [DURATION] | resume | skip | spli
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
+taccuino export MEETING --srt|--vtt  exports committed live subtitles
 taccuino download                  downloads the models and, if missing, the native library (prebuilt)
 taccuino parakeet-build [--portable avx2|avx512]   builds the native library from source (git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
 taccuino config [KEY [VALUE]]      shows or changes the settings
 ```
+
+Use a meeting folder path or its ID with `taccuino export`. The subtitle file is written next to the meeting's
+Markdown note, or as `transcript.srt`/`transcript.vtt` in the meeting folder if no note is available.
+Export uses the saved `live.jsonl` without transcribing audio, and will not overwrite an existing subtitle file.
 
 ## Settings
 
