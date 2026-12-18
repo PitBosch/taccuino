@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import os
+import queue
 import sys
+import threading
 
 from ..base import MicUser
 
@@ -88,8 +90,17 @@ _E_CAPTURE, _DEVICE_STATE_ACTIVE, _CLSCTX_ALL, _SESSION_ACTIVE = 1, 1, 0x17, 1
 _RPC_E_CHANGED_MODE = -2147417850
 
 
+def _com_init() -> None:
+    """COM for the probe thread, once for its whole life (as soundcard does: multithreaded)."""
+    import ctypes
+    hr = ctypes.windll.ole32.CoInitializeEx(None, 0)
+    if hr < 0 and hr != _RPC_E_CHANGED_MODE:  # RPC_E_CHANGED_MODE: COM is already usable on this thread
+        raise OSError(f"CoInitializeEx {hr & 0xFFFFFFFF:#x}")
+
+
 def _wasapi_capture_pids() -> set[int]:
-    """Pids of the processes with an Active audio session on any active capture endpoint (microphone)."""
+    """Pids of the processes with an Active audio session on any active capture endpoint (microphone).
+    Needs COM initialised on the calling thread (`_com_init`)."""
     import ctypes
     from ctypes import POINTER, byref, c_int, c_long, c_uint, c_ulong, c_void_p, WINFUNCTYPE
 
@@ -118,10 +129,6 @@ def _wasapi_capture_pids() -> set[int]:
             vtbl = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0]
             WINFUNCTYPE(c_ulong, c_void_p)(vtbl[2])(obj)
 
-    hr = ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED, as soundcard does
-    initialized = hr >= 0  # S_OK/S_FALSE must be balanced; RPC_E_CHANGED_MODE: COM already usable on this thread
-    if hr < 0 and hr != _RPC_E_CHANGED_MODE:
-        raise OSError(f"CoInitializeEx {hr & 0xFFFFFFFF:#x}")
     pids: set[int] = set()
     enum = coll = None
     try:
@@ -178,9 +185,68 @@ def _wasapi_capture_pids() -> set[int]:
     finally:
         release(coll)
         release(enum)
-        if initialized:
-            ole32.CoUninitialize()
     return pids
+
+
+class _Job:
+    def __init__(self):
+        self.done = threading.Event()
+        self.result = None
+        self.error: BaseException | None = None
+
+
+class Background:
+    """Runs `fn` on one long-lived daemon thread, where `init` runs once (COM). A call waits at most `timeout`
+    seconds: if the audio service hangs, the daemon loop goes on with None, and while that call is still stuck
+    the following ones return None at once (no pile of blocked threads). When it unblocks, the probe works again."""
+
+    def __init__(self, fn, init=None, timeout: float = 1.0):
+        self.fn, self.init, self.timeout = fn, init, timeout
+        self._jobs: queue.Queue[_Job] = queue.Queue()
+        self._lock = threading.Lock()
+        self._last: _Job | None = None
+        self._thread: threading.Thread | None = None
+
+    def _run(self):
+        init_error = None
+        if self.init:
+            try:
+                self.init()
+            except BaseException as e:  # noqa: BLE001
+                init_error = e
+        while True:
+            job = self._jobs.get()
+            try:
+                if init_error is not None:
+                    raise init_error
+                job.result = self.fn()
+            except BaseException as e:  # noqa: BLE001
+                job.error = e
+            finally:
+                job.done.set()
+
+    def __call__(self):
+        with self._lock:
+            if self._last is not None and not self._last.done.is_set():
+                return None  # the previous call is still stuck
+            job = self._last = _Job()
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="taccuino-mic-probe", daemon=True)
+                self._thread.start()
+            self._jobs.put(job)
+        if not job.done.wait(self.timeout):
+            return None
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+
+_probe = Background(lambda: _wasapi_capture_pids(), init=lambda: _com_init())
+
+
+def _capture_pids() -> set[int] | None:
+    """Pids capturing from a microphone, None when the audio service did not answer within the timeout."""
+    return _probe()
 
 
 def _exe_path(pid: int) -> str | None:
@@ -243,7 +309,7 @@ def mic_users(ignore_apps: list[str], ignore_pids: set[int] = frozenset()) -> li
     except Exception:  # noqa: BLE001
         registry = []
     try:
-        pids = _wasapi_capture_pids()
+        pids = _capture_pids() or set()
         sessions = users_from_sessions([(p, _exe_path(p)) for p in pids], ignore_apps,
                                        set(ignore_pids) | {os.getpid()}, own)
     except Exception:  # noqa: BLE001

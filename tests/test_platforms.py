@@ -69,24 +69,63 @@ class WindowsDetect(unittest.TestCase):
         teams = 4242
         paths = {teams: "C:\\Program Files\\WindowsApps\\MSTeams_x64\\ms-teams.exe", os.getpid(): sys.executable}
         with mock.patch.object(wdetect, "_win_entries", return_value=[]), \
-             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={teams, os.getpid()}), \
+             mock.patch.object(wdetect, "_capture_pids", return_value={teams, os.getpid()}), \
              mock.patch.object(wdetect, "_exe_path", side_effect=paths.get):
             users = wdetect.mic_users([])
         self.assertEqual([(u.app, u.pid) for u in users], [("ms-teams", teams)])
 
     def test_sources_merge_and_fail_independently(self):
         with mock.patch.object(wdetect, "_win_entries", return_value=[("C:#x#zoom.exe", True, 5, 0)]), \
-             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={7, 8, 9}), \
+             mock.patch.object(wdetect, "_capture_pids", return_value={7, 8, 9}), \
              mock.patch.object(wdetect, "_exe_path", side_effect={7: "C:\\x\\Zoom.exe", 8: None,
                                                                   9: "C:\\tools\\obs64.exe"}.get):
             users = wdetect.mic_users(["obs64"], {9})
         self.assertEqual([u.app for u in users], ["zoom", "pid 8"])  # Zoom listed once, pid 9 ignored
         with mock.patch.object(wdetect, "_win_entries", side_effect=OSError), \
-             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={7}), \
+             mock.patch.object(wdetect, "_capture_pids", return_value={7}), \
              mock.patch.object(wdetect, "_exe_path", return_value="C:\\x\\Zoom.exe"):
             self.assertEqual([u.app for u in wdetect.mic_users([])], ["Zoom"])
         with mock.patch.object(wdetect, "_win_entries", return_value=[("MSTeams_8wekyb3d8bbwe", False, 5, 0)]), \
-             mock.patch.object(wdetect, "_wasapi_capture_pids", side_effect=OSError):
+             mock.patch.object(wdetect, "_capture_pids", side_effect=OSError):
+            self.assertEqual([u.app for u in wdetect.mic_users([])], ["MSTeams"])
+
+
+
+class WindowsProbeGuard(unittest.TestCase):
+    """The WASAPI probe runs on its own thread: a hung audio service must not stop the daemon loop."""
+
+    def test_hung_probe_times_out_then_recovers(self):
+        import threading
+        release, calls = threading.Event(), []
+
+        def fn():
+            calls.append(1)
+            if len(calls) == 1:
+                release.wait(5)  # the audio service hangs on the first call
+            return {len(calls)}
+
+        probe = wdetect.Background(fn, timeout=0.05)
+        self.assertIsNone(probe())          # timed out: the loop goes on
+        self.assertIsNone(probe())          # still stuck: no new thread, no wait
+        self.assertEqual(len(calls), 1)
+        release.set()
+        for _ in range(100):                # the stuck call finishes on its own
+            if probe._last.done.wait(0.05):
+                break
+        self.assertEqual(probe(), {2})      # works again
+
+    def test_init_once_and_errors_reach_the_caller(self):
+        inits = []
+        probe = wdetect.Background(lambda: {1}, init=lambda: inits.append(1), timeout=1)
+        self.assertEqual([probe(), probe(), probe()], [{1}, {1}, {1}])
+        self.assertEqual(inits, [1])       # COM initialised once for the thread's life
+        failing = wdetect.Background(lambda: {1}, init=lambda: (_ for _ in ()).throw(OSError("no COM")), timeout=1)
+        with self.assertRaises(OSError):
+            failing()
+
+    def test_probe_timeout_falls_back_to_registry(self):
+        with mock.patch.object(wdetect, "_win_entries", return_value=[("MSTeams_8wekyb3d8bbwe", False, 5, 0)]), \
+             mock.patch.object(wdetect, "_capture_pids", return_value=None):
             self.assertEqual([u.app for u in wdetect.mic_users([])], ["MSTeams"])
 
 
