@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Windows: the microphone is also detected from the active WASAPI capture sessions, so a call is recorded
+  even when the microphone privacy registry does not report the app (seen with the new Teams on a managed
+  Windows 11 machine: `taccuino status` showed "nobody" during a call).
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

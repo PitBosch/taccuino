@@ -1,12 +1,15 @@
 """The two platform folders expose the same interface; microphone detection works on both."""
+import os
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.modules.setdefault("fcntl", types.ModuleType("fcntl"))  # missing on Windows: only needed to import the Linux module
 
 from taccuino.platforms import linux, windows  # noqa: E402
 from taccuino.platforms.linux.detect import users_from_objects  # noqa: E402
+from taccuino.platforms.windows import detect as wdetect  # noqa: E402
 from taccuino.platforms.windows.detect import _app_name, users_from_entries  # noqa: E402
 
 INTERFACE = {"IS_WIN", "NO_WINDOW", "try_lock", "command", "data_dir", "documents_roots", "claude_exe_name", "harness_exe_names",
@@ -59,6 +62,32 @@ class WindowsDetect(unittest.TestCase):
     def test_our_python_does_not_count(self):
         entries = [("C:#py#pythonw.exe", True, 5, 0)]
         self.assertEqual(users_from_entries(entries, [], own_exes={"c:\\py\\pythonw.exe"}), [])
+
+    def test_teams_in_call_with_silent_registry(self):
+        # real case: new Teams in a call on a managed Windows 11 machine, the privacy registry shows nobody;
+        # the WASAPI capture sessions show the Teams process (and our own capture, which must not count)
+        teams = 4242
+        paths = {teams: "C:\\Program Files\\WindowsApps\\MSTeams_x64\\ms-teams.exe", os.getpid(): sys.executable}
+        with mock.patch.object(wdetect, "_win_entries", return_value=[]), \
+             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={teams, os.getpid()}), \
+             mock.patch.object(wdetect, "_exe_path", side_effect=paths.get):
+            users = wdetect.mic_users([])
+        self.assertEqual([(u.app, u.pid) for u in users], [("ms-teams", teams)])
+
+    def test_sources_merge_and_fail_independently(self):
+        with mock.patch.object(wdetect, "_win_entries", return_value=[("C:#x#zoom.exe", True, 5, 0)]), \
+             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={7, 8, 9}), \
+             mock.patch.object(wdetect, "_exe_path", side_effect={7: "C:\\x\\Zoom.exe", 8: None,
+                                                                  9: "C:\\tools\\obs64.exe"}.get):
+            users = wdetect.mic_users(["obs64"], {9})
+        self.assertEqual([u.app for u in users], ["zoom", "pid 8"])  # Zoom listed once, pid 9 ignored
+        with mock.patch.object(wdetect, "_win_entries", side_effect=OSError), \
+             mock.patch.object(wdetect, "_wasapi_capture_pids", return_value={7}), \
+             mock.patch.object(wdetect, "_exe_path", return_value="C:\\x\\Zoom.exe"):
+            self.assertEqual([u.app for u in wdetect.mic_users([])], ["Zoom"])
+        with mock.patch.object(wdetect, "_win_entries", return_value=[("MSTeams_8wekyb3d8bbwe", False, 5, 0)]), \
+             mock.patch.object(wdetect, "_wasapi_capture_pids", side_effect=OSError):
+            self.assertEqual([u.app for u in wdetect.mic_users([])], ["MSTeams"])
 
 
 class Tray(unittest.TestCase):
