@@ -140,6 +140,8 @@ Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-
    and the notes.
 6. **Pause and skip**: `taccuino pause 1h`, `taccuino skip` (deletes the current recording and ignores this call). On
    Windows a tray icon shows the state (green listening, red recording, amber paused) with the same actions.
+7. **Wake words**: `taccuino wake YourName "your project"` and you get a silent notification when someone in the call
+   says one of them (a tray balloon on Windows, a desktop notification on Linux).
 
 Taccuino **never plays any sound**. Notes are written in the language spoken in the meeting.
 

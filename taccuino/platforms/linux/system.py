@@ -95,3 +95,15 @@ def set_priority(role: str) -> None:
             os.nice(5)
         except OSError:
             pass
+
+
+def notify(title: str, body: str) -> bool:
+    """Silent desktop notification (wake words) with `notify-send`; False if it is not installed."""
+    import shutil
+    import subprocess
+    exe = shutil.which("notify-send")
+    if not exe:
+        return False
+    r = subprocess.run([exe, "-a", "Taccuino", "-u", "critical", "-h", "boolean:suppress-sound:true", title, body],
+                       capture_output=True, timeout=10)
+    return r.returncode == 0

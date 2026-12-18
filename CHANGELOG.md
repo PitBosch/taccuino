@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Wake words: `taccuino wake YourName "your project"` gives a silent notification (tray balloon on Windows,
+  `notify-send` on Linux) when a remote participant says one of them during a call.
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

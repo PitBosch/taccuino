@@ -157,3 +157,9 @@ def set_priority(role: str) -> None:
             k.SetProcessInformation(k.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))  # ProcessPowerThrottling
     except (AttributeError, OSError):
         pass  # older Windows: keep the defaults
+
+
+def notify(title: str, body: str) -> bool:
+    """Wake-word notification: on Windows the tray process shows it as a silent balloon (it reads `wake.json`,
+    written by the caller), because a balloon needs the tray's own icon. Nothing to do here."""
+    return False

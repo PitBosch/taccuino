@@ -14,7 +14,8 @@ tray_supported = True
 WM_DESTROY, WM_TIMER, WM_NULL, WM_APP = 0x0002, 0x0113, 0x0000, 0x8000
 WM_LBUTTONUP, WM_RBUTTONUP = 0x0202, 0x0205
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
-NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 0x10
+NIIF_WARNING, NIIF_NOSOUND = 0x2, 0x10  # balloon for wake words: warning icon, never a sound
 MF_STRING, MF_GRAYED = 0, 1
 TPM_RIGHTBUTTON, TPM_RETURNCMD = 2, 0x100
 CALLBACK_MSG = WM_APP + 1
@@ -127,6 +128,12 @@ def run_tray(controller) -> None:
         if force or (v.status, v.tooltip) != (shown["status"], shown["tip"]):
             s32.Shell_NotifyIconW(NIM_ADD if force else NIM_MODIFY, ctypes.byref(nid(hwnd, v.status, v.tooltip)))
             shown.update(status=v.status, tip=v.tooltip)
+        if b := controller.take_balloon():
+            d = nid(hwnd, shown["status"] or v.status, shown["tip"] or v.tooltip)
+            d.uFlags |= NIF_INFO
+            d.szInfoTitle, d.szInfo = b[0][:63], b[1][:255]
+            d.dwInfoFlags = NIIF_WARNING | NIIF_NOSOUND
+            s32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(d))
         if controller.should_exit():
             u32.DestroyWindow(hwnd)
 
