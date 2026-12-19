@@ -419,9 +419,11 @@ NEW LINES:
 
 # Added to the prompt only when the lines contain call voices ("Call A", "Call B", …): no extra calls.
 NAMES_RULE = """"Me" (or "Io") is the user; "Call A", "Call B", … are different voices of the remote participants
-(recognised from the sound, they can be wrong). If the text makes the name of one of these voices CLEAR (they
-introduce themselves, or someone calls them by name and they answer), add at the end a line `NAME|Call X|Name`.
-Only with explicit evidence in the text: never guess; when in doubt write nothing. Names already known: {known}.
+(recognised from the sound, they can be wrong: one label can hold several people). If the text makes the name of one
+of these voices CLEAR, add at the end a line `NAME|Call X|Name`. Valid evidence: the voice introduces itself ("I'm
+Marco", "sono Marco", "Marco here"); or someone asks a named person a question ("Marco, what do you think?") and the
+VERY NEXT line is that voice answering it. Whoever SAYS a name is talking to or about that person: never give a voice
+the name it pronounces. Never guess; when in doubt write nothing. Do not rename voices already known: {known}.
 """
 
 
@@ -486,7 +488,15 @@ class Cleaner:
                     t = re.sub(r"^(Me|Io|Call(?: [A-Z])?)\s*:\s*", "", m.group(2)).strip()
                     fixed[int(m.group(1))] = t
             found = parse_names(out, voices)
-            if found and {**names, **found} != names:
+            # a name proposed by the LLM never replaces one already given (by the LLM or by the user): a voice that
+            # "changes name" is usually several people under one label, and the new name would be applied to all
+            # its lines, the old ones too
+            for k, v in list(found.items()):
+                if k in names:
+                    if names[k] != v:
+                        print(f"call voices: {k} is {names[k]}, LLM proposed {v}: kept {names[k]}", flush=True)
+                    del found[k]
+            if found:
                 names.update(found)
                 self.lt.names_path.write_text(json.dumps(names, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:  # noqa: BLE001

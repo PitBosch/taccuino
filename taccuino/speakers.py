@@ -2,10 +2,14 @@
 
 For every committed "Call" line a voice embedding is computed (wespeaker via sherpa-onnx, 1 thread, at most the first
 ~3 s of speech: ~70-110 ms of CPU) and compared with the centroids of the voices heard so far (cosine similarity):
-  - best similarity ≥ `speaker_threshold` → same voice (the centroid is updated, running mean);
+  - best similarity ≥ `speaker_threshold` → same voice; the centroid (running mean) moves only when the match is
+    clear (≥ threshold + CONFIDENT_MARGIN), so borderline lines of another person do not drag it towards a "generic"
+    voice that then swallows everyone (seen on Teams calls with many people);
   - otherwise, if the line has enough speech (≥ MIN_NEW_SECS), a new voice is born: "Call A", "Call B", …;
   - lines that are too short create no voices: they go to the most similar one if above threshold, else stay "Call".
-Beyond MAX_VOICES voices a line always goes to the most similar one.
+Beyond MAX_VOICES voices a line that resembles none stays "Call" (an unlabelled line is better than a wrong voice).
+Every decision is appended to `live.speakers.log.jsonl` (similarities and durations only, no audio, no text) to
+calibrate `speaker_threshold` on real calls.
 
 The state (centroids) lives in `live.speakers.json` in the meeting folder: if the worker restarts or the console
 takes over transcription, the labels stay the same. Only the transcribing process writes (lock `live.lock`),
@@ -21,11 +25,13 @@ from pathlib import Path
 
 import numpy as np
 
-MAX_VOICES = 8
+MAX_VOICES = 12
+CONFIDENT_MARGIN = 0.05  # how far above the threshold a match must be to update the centroid
 MAX_SECS = 3.0       # maximum speech used for the embedding (CPU time almost linear in the duration)
 MIN_NEW_SECS = 1.0   # below this, the line creates no new voice (unreliable embedding)
 MIN_SECS = 0.5       # below this, no recognition is even attempted
 FILE = "live.speakers.json"
+LOG_FILE = "live.speakers.log.jsonl"
 
 
 def voice_label(i: int) -> str:
@@ -88,31 +94,53 @@ class Voices:
             self._mtime = None
 
     # ---------- assignment ----------
+    def sims(self, emb: np.ndarray) -> list[float]:
+        e = _unit(emb)
+        return [float(np.dot(_unit(s), e)) for s in self.sums]
+
     def best(self, emb: np.ndarray) -> tuple[int, float]:
         """(index, similarity) of the most similar voice; (-1, -1) if there are none yet."""
         if not self.sums:
             return -1, -1.0
-        e = _unit(emb)
-        sims = [float(np.dot(_unit(s), e)) for s in self.sums]
+        sims = self.sims(emb)
         i = int(np.argmax(sims))
         return i, sims[i]
 
     def assign(self, emb: np.ndarray, speech_secs: float) -> str:
         """Label for a "Call" line with this embedding and `speech_secs` seconds of speech."""
         self.load()
-        i, sim = self.best(emb)
-        if i >= 0 and (sim >= self.threshold or len(self.sums) >= self.max_voices):
-            if speech_secs >= MIN_NEW_SECS:  # short lines do not move the centroid
+        sims = self.sims(emb) if self.sums else []
+        i = int(np.argmax(sims)) if sims else -1
+        sim = sims[i] if sims else -1.0
+        if i >= 0 and sim >= self.threshold:
+            label = voice_label(i)
+            # short lines and borderline matches do not move the centroid
+            if speech_secs >= MIN_NEW_SECS and sim >= self.threshold + CONFIDENT_MARGIN:
                 self.sums[i] = self.sums[i] + _unit(emb)
                 self.counts[i] += 1
                 self.save()
-            return voice_label(i)
-        if speech_secs < MIN_NEW_SECS:
-            return "Call"
-        self.sums.append(_unit(emb))
-        self.counts.append(1)
-        self.save()
-        return voice_label(len(self.sums) - 1)
+        elif speech_secs < MIN_NEW_SECS or len(self.sums) >= self.max_voices:
+            label = "Call"
+        else:
+            self.sums.append(_unit(emb))
+            self.counts.append(1)
+            self.save()
+            label = voice_label(len(self.sums) - 1)
+        self._log(label, sims, speech_secs)
+        return label
+
+    def _log(self, label: str, sims: list[float], secs: float):
+        if self.path is None:
+            return
+        top = sorted(sims, reverse=True)
+        row = {"label": label, "secs": round(secs, 2), "best": round(top[0], 3) if top else None,
+               "second": round(top[1], 3) if len(top) > 1 else None, "voices": len(self.sums),
+               "threshold": self.threshold}
+        try:
+            with open(self.path.with_name(LOG_FILE), "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError:
+            pass
 
 
 class Embedder:

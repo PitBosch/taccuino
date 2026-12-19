@@ -13,10 +13,13 @@
 
 With `live_speakers` (default on) every committed "Call" line gets a voice embedding (wespeaker with sherpa-onnx, CPU,
 1 thread, at most the first 3 s of speech) compared with the voices heard so far: cosine similarity ≥
-`speaker_threshold` → same voice, otherwise a new voice (max 8). Lines with less than 1 s of speech create no voices
+`speaker_threshold` → same voice, otherwise a new voice (max 12; beyond that a line that resembles no voice stays
+"Call"). A voice's centroid moves only on clear matches (0.05 above the threshold), so borderline lines of other
+people do not slowly turn it into a voice that swallows everyone. Lines with less than 1 s of speech create no voices
 (they stay "Call" if they resemble none). The state is in `live.speakers.json`, so the labels stay the same if the
 worker restarts. When Haiku corrects the text (same call, no extra cost) it proposes a name for a voice only if the
-text makes it clear (they introduce themselves, they are called by name): `live.names.json`. Console, captions,
+text makes it clear (the voice introduces itself, or it answers right after being asked by name; whoever says a
+name is never given it): `live.names.json`. A name already given is never replaced by Haiku (only by you). Console, captions,
 notes and the final note show the name when there is one, otherwise "Call A".
 You can also tell Claude in the console who a voice is ("Call A is Marco", or "from minute 12 on, Call A is Marco"):
 the answer carries a `NAME|Call A|Marco[|12:30]` line that the program applies (`live.names.json`, or
@@ -29,7 +32,9 @@ transcript are rewritten (run `taccuino summarize <dir>` to regenerate the notes
   `taccuino setup --download --with-diarization`); if it is missing, or sherpa-onnx is missing, lines stay "Call".
 - **Calibrating `speaker_threshold`** (0.55 is a starting value chosen on test audio, not on real calls with several
   people): if the same person ends up split into several voices, lower it (e.g. 0.5); if different people end up in
-  the same voice, raise it (e.g. 0.6). The voices already created in a meeting stay.
+  the same voice, raise it (e.g. 0.6). The voices already created in a meeting stay. Every decision is logged in
+  the meeting folder, `live.speakers.log.jsonl` (label, seconds of speech, best and second-best similarity; no audio,
+  no text): with the real speakers of a call next to it, it shows which threshold would have separated them.
 - With speakers instead of headphones, lines duplicated by the echo are dropped by similarity. Headphones are better.
 
 ## During the call

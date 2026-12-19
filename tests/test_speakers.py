@@ -60,8 +60,48 @@ class TestVoices(unittest.TestCase):
         v = Voices(None, threshold=0.5, max_voices=2)
         self.assertEqual(v.assign(sample(0), 2), "Call A")
         self.assertEqual(v.assign(sample(1), 2), "Call B")
-        self.assertIn(v.assign(sample(2), 2), ("Call A", "Call B"))
+        # a third voice resembling neither stays unlabelled instead of being forced into A or B
+        self.assertEqual(v.assign(sample(2), 2), "Call")
         self.assertEqual(len(v.sums), 2)
+        self.assertEqual(v.assign(sample(0), 2), "Call A")  # the known voices still work
+
+    def test_borderline_lines_do_not_drag_a_voice_onto_another(self):
+        # real case: Teams call with many people, different people all ended up as "Call A". Lines that only just
+        # pass the threshold (another person, or two people in one line) moved A's centroid towards B until B's
+        # own lines matched A. Now they get A's label but do not move the centroid, so B is born as its own voice.
+        a = BASES[0]
+        e2 = BASES[1] - (BASES[1] @ a) * a
+        e2 /= np.linalg.norm(e2)
+        b = 0.45 * a + np.sqrt(1 - 0.45 ** 2) * e2        # similarity with A: 0.45, below the threshold
+        k = next(k for k in np.linspace(0, 50, 50001)       # mixes that match A at ~0.57 (threshold 0.55)
+                 if float(a @ ((a + k * b) / np.linalg.norm(a + k * b))) < 0.57)
+        mix = a + k * b
+        v = Voices(None, threshold=0.55)
+        self.assertEqual(v.assign(a, 3), "Call A")
+        for _ in range(6):
+            self.assertEqual(v.assign(mix, 3), "Call A")
+        self.assertEqual(v.counts, [1])                     # borderline: centroid unchanged
+        self.assertEqual(v.assign(b, 3), "Call B")          # B is a different voice
+        log = []
+        with mock.patch.object(speakers, "CONFIDENT_MARGIN", -1.0):  # old behaviour: every match moved it
+            old = Voices(None, threshold=0.55)
+            old.assign(a, 3)
+            for _ in range(6):
+                old.assign(mix, 3)
+            log.append(old.assign(b, 3))
+        self.assertEqual(log, ["Call A"])                   # ... and B was swallowed by A
+
+    def test_decisions_logged_for_calibration(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / speakers.FILE
+            v = Voices(p, threshold=0.5)
+            v.assign(sample(0), 2)
+            v.assign(sample(0), 2)
+            rows = [json.loads(l) for l in (Path(d) / speakers.LOG_FILE).read_text().splitlines()]
+        self.assertEqual([r["label"] for r in rows], ["Call A", "Call A"])
+        self.assertIsNone(rows[0]["best"])
+        self.assertGreater(rows[1]["best"], 0.5)
+        self.assertEqual(set(rows[1]), {"label", "secs", "best", "second", "voices", "threshold"})  # no text, no audio
 
     def test_persistence(self):
         with tempfile.TemporaryDirectory() as d:
@@ -216,6 +256,19 @@ class TestNames(unittest.TestCase):
                          [("Alice", "Good morning, I'm Alice."), ("Me", "Hi Alice, I can hear you well."),
                           ("Call B", "Perfect, let's start.")])
         self.assertEqual(self.lt.who("Call B"), "Call B")
+
+    def test_llm_never_renames_a_named_voice(self):
+        # real case: Teams call, Call A held several people and its name flipped to whoever spoke last,
+        # rewriting the name of all its earlier lines
+        (self.mdir / "live.names.json").write_text(json.dumps({"Call A": "Alice"}), encoding="utf-8")
+        out = "0|x\n1|y\n2|z\nNAME|Call A|Bob\nNAME|Call B|Carl\n"
+        with mock.patch("taccuino.llm.run_llm", return_value=out) as rc, \
+                mock.patch("taccuino.live.vocab_prompt", return_value=""):
+            Cleaner(self.lt).run()
+        self.assertEqual(self.lt.names(), {"Call A": "Alice", "Call B": "Carl"})
+        prompt = rc.call_args[0][1]
+        self.assertIn("never give a voice\nthe name it pronounces", prompt)
+        self.assertIn("Call A = Alice", prompt)
 
     def test_apply_names_given_by_the_user(self):
         from taccuino.live import apply_names
