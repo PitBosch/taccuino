@@ -69,12 +69,12 @@ class Watch(unittest.TestCase):
 
     def test_remote_line_notifies_own_line_does_not(self):
         w = self.watch(["Pietro"])
-        self.add("Me", "sono Pietro")
-        self.add("Call A", "Pietro, cosa ne pensi?")
+        self.add("Me", "sono Pietro", start=0.0)
+        self.add("Call A", "Pietro, cosa ne pensi?", start=10.0)
         events = w.check()
         self.assertEqual(len(events), 1)
-        self.assertEqual(self.sent, [("Taccuino: “Pietro”", "Marco: Pietro, cosa ne pensi?")])
-        self.assertEqual(json.loads(self.wake_path.read_text(encoding="utf-8"))["speaker"], "Marco")
+        self.assertEqual(self.sent, [("Taccuino", "Wake")])  # nothing from the call on screen
+        self.assertEqual(set(json.loads(self.wake_path.read_text(encoding="utf-8"))), {"t", "words"})
         logged = [json.loads(l) for l in (self.mdir / "wake.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(logged[0]["words"], ["Pietro"])
         self.assertEqual(w.check(), [])  # the same line is read once
@@ -118,10 +118,16 @@ class Watch(unittest.TestCase):
         self.assertEqual(len(w.check()), 1)
         self.assertTrue(self.wake_path.exists())
 
-    def test_long_text_is_cut(self):
-        title, body = wake.message({"words": ["x"], "speaker": "Call", "text": "a" * 500})
-        self.assertLessEqual(len(title), 63)
-        self.assertLessEqual(len(body), 255)
+    def test_not_while_you_are_talking(self):
+        w = self.watch(["Pietro"])
+        self.add("Me", "allora io direi", start=10.0)            # 10–12
+        self.add("Call A", "sì Pietro, giusto", start=11.0)       # overlaps your line
+        self.add("Call A", "Pietro, e quindi?", start=14.0)       # 2 s after you stopped
+        self.add("Call A", "Pietro, ci sei?", start=30.0)         # you have been quiet for a while
+        self.assertEqual([e["text"] for e in w.check()], ["Pietro, ci sei?"])
+
+    def test_notification_says_only_wake(self):
+        self.assertEqual(wake.message({"words": ["x"], "speaker": "Marco", "text": "secret plan"}), ("Taccuino", "Wake"))
 
 
 class TrayBalloon(unittest.TestCase):
@@ -134,7 +140,7 @@ class TrayBalloon(unittest.TestCase):
             self.assertIsNone(c.take_balloon())  # from before the tray started
             p.write_text(json.dumps({"t": 300.0, "words": ["Pietro"], "speaker": "Marco", "text": "Pietro?"}))
             c.poll(now=301.0)
-            self.assertEqual(c.take_balloon(), ("Taccuino: “Pietro”", "Marco: Pietro?"))
+            self.assertEqual(c.take_balloon(), ("Taccuino", "Wake"))
             c.poll(now=302.0)
             self.assertIsNone(c.take_balloon())
             p.write_text(json.dumps({"t": 400.0, "words": ["Pietro"], "speaker": "Marco", "text": "late"}))
@@ -168,6 +174,7 @@ class LinuxNotify(unittest.TestCase):
             self.assertTrue(system.notify("t", "b"))
         argv = run.call_args[0][0]
         self.assertIn("boolean:suppress-sound:true", argv)
+        self.assertNotIn("critical", argv)  # must not override Do Not Disturb
         self.assertEqual(argv[-2:], ["t", "b"])
 
 

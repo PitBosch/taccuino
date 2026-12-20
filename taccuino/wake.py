@@ -4,9 +4,11 @@ The live worker calls `WakeWatch.check()` about once a second. It reads the line
 last check (whoever transcribed them: the worker, the console or the captions), and for every line of the remote
 participants that contains one of `wake_words` it:
   - appends the event to `<meeting>/wake.jsonl` (kept with the meeting),
-  - writes it to `<data>/wake.json`, which the Windows tray shows as a balloon,
+  - writes its time to `<data>/wake.json`, which the Windows tray shows as a balloon,
   - calls `platforms.notify` (Linux: `notify-send`).
-Taccuino never plays sounds: the notification is always silent. Your own lines ("Me") never wake you.
+Taccuino never plays sounds: the notification is always silent and only says "Wake" (no text from the call, no
+names: the screen may be shared). Your own lines ("Me") never wake you, nor does a remote line said while you are
+talking (your line overlaps it or ended less than TALKING_GRACE seconds before).
 Matching ignores case, accents and punctuation; a phrase ("budget review") matches as a sequence of whole words.
 """
 from __future__ import annotations
@@ -19,6 +21,8 @@ from pathlib import Path
 
 from . import platforms
 from .config import CONFIG_PATH, WAKE_PATH, load_settings
+
+TALKING_GRACE = 3.0  # seconds after your own line during which a remote line does not wake you
 
 
 def normalize(text: str) -> str:
@@ -84,9 +88,10 @@ class WakeWatch:
             self.seen = len(lines)
             return []
         new, self.seen = lines[self.seen:], len(lines)
+        mine = [(l.start, l.end) for l in lines if self.is_me(l.speaker)]
         events = []
         for line in new:
-            if self.is_me(line.speaker):
+            if self.is_me(line.speaker) or self._talking(mine, line):
                 continue
             hits = [w for w in find(line.text, self.words) if self.clock() - self.last.get(w, -1e18) >= self.cooldown]
             if not hits:
@@ -104,13 +109,20 @@ class WakeWatch:
             self._emit(ev)
         return events
 
+    @staticmethod
+    def _talking(mine: list[tuple[float, float]], line) -> bool:
+        """True when you were speaking at that moment (your line overlaps it or ended just before): you are already
+        in the conversation, no need to be called."""
+        return any(s <= line.end and e >= line.start - TALKING_GRACE for s, e in mine)
+
     def _emit(self, ev: dict):
         with open(self.lt.mdir / "wake.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(ev, ensure_ascii=False) + "\n")
         try:
             self.wake_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.wake_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(ev, ensure_ascii=False), encoding="utf-8")
+            # only the time and the words: what was said stays in the meeting folder
+            tmp.write_text(json.dumps({"t": ev["t"], "words": ev["words"]}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.wake_path)
         except OSError:  # Windows: the tray may be reading it; the meeting log above has the event anyway
             pass
@@ -123,10 +135,9 @@ class WakeWatch:
 
 
 def message(ev: dict) -> tuple[str, str]:
-    """Title and text of the notification (short: Windows balloons cut at 63/255 characters)."""
-    words = ", ".join(f"“{w}”" for w in ev["words"])
-    text = ev["text"] if len(ev["text"]) <= 200 else ev["text"][:199] + "…"
-    return f"Taccuino: {words}"[:63], f"{ev['speaker']}: {text}"[:255]
+    """Title and text of the notification: always the same two words. Nothing said in the call, no names, no
+    wake word: the screen may be shared, and notifications stay in the system's history."""
+    return "Taccuino", "Wake"
 
 
 def read_event(path: Path = WAKE_PATH) -> dict | None:

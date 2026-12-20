@@ -53,16 +53,22 @@ For the whole call the daemon runs a **live worker** (a separate process, with t
 `taccuino wake Anna "budget review"` sets the words (comma-separated also works; `taccuino wake` shows them,
 `taccuino wake off` clears them). During the call the live worker checks every sentence committed to the live
 transcript, about once a second: when a **remote participant** says one of the words you get a **silent**
-notification with who said it and the sentence. Your own lines ("Me") never trigger it.
+notification that only says "Wake". It never shows the sentence, the speaker or the word, so it is harmless if your
+screen is shared and leaves nothing from the call in the system's notification history. Your own lines ("Me") never
+trigger it, and neither does a remote line said while you are talking (your line overlaps it or ended less than 3 s
+before): you are already in the conversation.
 
 - Matching ignores case, accents and punctuation; a word matches only whole (`Anna` does not match "Annalisa"); a
   phrase matches as a sequence of words.
 - The same word notifies again only after `wake_cooldown_seconds` (120).
 - Windows: a balloon from the tray icon (so `tray` must be on); Focus / Do not disturb can hide it. Linux:
-  `notify-send` (package `libnotify-bin`), urgency critical, sound suppressed.
+  `notify-send` (package `libnotify-bin`), normal urgency (Do not disturb hides it), sound suppressed.
+- Screen sharing is not detected (Windows and Linux offer no reliable signal for it); the notification carries no
+  content, and turning on Do not disturb while presenting hides it.
 - It works on the raw live transcript, so a name the ASR gets wrong is missed: put it in your vocabulary. A sentence
   is committed at the first pause or after 12 s, so the notification comes a few seconds after the word.
-- Events are kept in the meeting folder (`wake.jsonl`); the last one also in `<data>/wake.json` (read by the tray).
+- Events, with the sentence and who said it, are kept in the meeting folder (`wake.jsonl`), next to the transcript;
+  `<data>/wake.json` (read by the tray) holds only the time and the words.
 - Changes made with `taccuino wake` during a call apply at once. Nothing happens outside a recording (the live
   worker runs only then), nor with `live_transcribe false`.
 

@@ -104,6 +104,6 @@ def notify(title: str, body: str) -> bool:
     exe = shutil.which("notify-send")
     if not exe:
         return False
-    r = subprocess.run([exe, "-a", "Taccuino", "-u", "critical", "-h", "boolean:suppress-sound:true", title, body],
+    r = subprocess.run([exe, "-a", "Taccuino", "-u", "normal", "-h", "boolean:suppress-sound:true", title, body],
                        capture_output=True, timeout=10)
     return r.returncode == 0
