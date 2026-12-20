@@ -76,8 +76,9 @@ class Settings:
 
     # --- automatic meeting detection ---
     auto_detect: bool = True
-    # Windows: the daemon starts a tray icon (listening/recording/paused, Pause/Skip/Resume menu)
-    tray: bool = platforms.IS_WIN
+    # tray icon started by the daemon (listening/recording/paused, Pause/Skip/Resume menu): Windows, and Linux desktops
+    # with a StatusNotifierItem host (KDE, XFCE, GNOME with the AppIndicator extension)
+    tray: bool = True
     # apps that keep the microphone open but are not meetings (binary name or application.name)
     ignore_apps: list = field(default_factory=lambda: ["ffmpeg", "pw-record", "parecord", "arecord",
                                                        "easyeffects", "obs", "speech-dispatcher"])

@@ -16,7 +16,7 @@
   taccuino resume                 automatic recording on again
   taccuino skip                   this call must not be recorded: stops and DELETES the recording in progress and
                                   ignores the microphone until the app releases it
-  taccuino tray                   Windows tray icon (started by the daemon; see the `tray` setting)
+  taccuino tray                   tray icon, Windows and Linux desktops (started by the daemon; `tray` setting)
   taccuino split [DIR [MM:SS]]    no arguments: closes the meeting and opens a new one (back-to-back calls);
                                   with DIR: splits a recording (at MM:SS, or where Haiku decides)
   taccuino note "text"            note for the secretary (Haiku): note + optional Jira task
