@@ -72,12 +72,113 @@ class Redact(unittest.TestCase):
                 f'mail a.b@example.com\nrecording started "Weekly with ACME"\n')
         with mock.patch.object(diagnostics.getpass, "getuser", return_value="jdoe"):
             out = diagnostics.redact(text + "user jdoe here, jdoes stays\n", s)
-        self.assertIn("<notes>/x.md", out)
+        self.assertIn("<notes>/…", out)
+        self.assertNotIn("x.md", out)
         self.assertIn("~/models", out)
         self.assertNotIn(home, out)
         self.assertIn("<email>", out)
         self.assertNotIn("ACME", out)
         self.assertIn("user <user> here, jdoes stays", out)
+
+
+    def test_masks_meeting_titles_project_folders_and_host_name(self):
+        # real daemon/worker log lines: the note path names the project folder and the meeting title
+        s = Settings()
+        s.output_dir = "/data/Notes"
+        text = ("10:01:02 written /data/Notes/Clients/ACME/2026-01-02 Kickoff with ACME.md\n"
+                "live notes: +3 (00:10–00:12) → Clients/ACME\n"
+                "split at 00:31:10: the second call is about the Initech budget\n"
+                "2026-01-02T10:00:00+0100 jdoe-laptop taccuino[123]: ● recording started (manual)\n")
+        with mock.patch.object(diagnostics.platform, "node", return_value="jdoe-laptop.lan"):
+            out = diagnostics.redact(text, s)
+        for secret in ("ACME", "Kickoff", "Initech", "Clients", "jdoe-laptop"):
+            self.assertNotIn(secret, out)
+        self.assertIn("written <notes>/…", out)
+        self.assertIn("live notes: +3 (00:10–00:12) → …", out)
+        self.assertIn("split at 00:31:10: …", out)
+        self.assertIn("<host> taccuino[123]: ● recording started", out)
+
+
+class Tolerant(unittest.TestCase):
+    """Files written by another version (or half-written) never break the console or send-diagnostic."""
+    def test_bad_crash_record_and_cache(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bad in ("[]", '{"time": "x"}', '{"time": 1}', "{"):
+                (Path(d) / "c.json").write_text(bad)
+                (Path(d) / "u.json").write_text(bad)
+                with mock.patch.object(diagnostics, "CRASH_PATH", Path(d) / "c.json"), \
+                        mock.patch.object(updates, "CACHE_PATH", Path(d) / "u.json"), \
+                        mock.patch.object(updates.threading, "Thread"):
+                    self.assertIsNone(diagnostics.last_crash(), bad)
+                    self.assertIsNone(diagnostics.crash_notice(), bad)
+                    self.assertIsNone(updates.notice(Settings()), bad)
+
+
+class Update(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name) / "state.json"
+        p = mock.patch("taccuino.config.STATE_PATH", self.state)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_keeps_a_no_service_install_without_service(self):
+        with mock.patch("taccuino.platforms.service_installed", return_value=False):
+            self.assertEqual(updates._installed_extras().get("TACCUINO_NO_SERVICE"), "1")
+        with mock.patch("taccuino.platforms.service_installed", return_value=True):
+            self.assertNotIn("TACCUINO_NO_SERVICE", updates._installed_extras())
+
+    def _update(self, daemon_exits: bool):
+        self.state.write_text("{}")
+        def quit_(cmd):
+            if daemon_exits:
+                self.state.unlink()
+        real_wait = updates._wait_daemon_exit
+        with mock.patch("taccuino.cli._state", return_value={"recording": False}), \
+                mock.patch("taccuino.cli._send", side_effect=quit_), \
+                mock.patch.object(updates, "_installed_extras", return_value={}), \
+                mock.patch.object(updates, "_wait_daemon_exit", side_effect=lambda: real_wait(0.6)), \
+                mock.patch("taccuino.platforms.run_installer", return_value=True) as inst, \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            try:
+                updates.update(yes=True, ref="v9.9.9")
+            except SystemExit as e:
+                return inst, e
+        return inst, None
+
+    def test_installer_starts_only_after_the_daemon_has_exited(self):
+        # Windows: the installer cannot replace files the daemon still has open
+        inst, err = self._update(daemon_exits=True)
+        self.assertIsNone(err)
+        inst.assert_called_once()
+        inst, err = self._update(daemon_exits=False)
+        self.assertIsNotNone(err)
+        inst.assert_not_called()
+
+
+class Installers(unittest.TestCase):
+    def test_windows_script_quotes_paths_waits_and_keeps_the_window(self):
+        from taccuino.platforms.windows import service
+        with mock.patch.object(service.sys, "prefix", r"C:\Users\O'Brien\AppData\Roaming\uv\tools\taccuino"):
+            ps = service.update_script("o/r", "v1.2.3", {"TACCUINO_NO_SERVICE": "1"}, r"C:\d\update.log")
+        self.assertIn(r"$venv = 'C:\Users\O''Brien\AppData\Roaming\uv\tools\taccuino'", ps)
+        self.assertIn("$env:TACCUINO_NO_SERVICE = '1'", ps)
+        self.assertIn("$env:TACCUINO_REF = 'v1.2.3'", ps)
+        self.assertIn("irm 'https://raw.githubusercontent.com/o/r/v1.2.3/install.ps1' | iex", ps)
+        self.assertLess(ps.index("while ((Busy)"), ps.index("irm "))  # waits for Taccuino to close first
+        self.assertIn("finally", ps)  # the window stays open on failure too
+
+    def test_linux_failed_download_is_not_an_upgrade(self):
+        # `curl … | sh` exits 0 when curl fails: the old code printed "upgraded"
+        from taccuino.platforms.linux import service
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return mock.Mock(returncode=22 if cmd[0] in ("curl", "wget") else 0)  # like `curl -f` on a 404
+        with mock.patch.object(service.subprocess, "run", side_effect=run), self.assertRaises(SystemExit):
+            service.run_installer("o/r", "nope", {})
+        self.assertEqual(len(calls), 1)  # sh never ran
 
 
 class Envelope(unittest.TestCase):

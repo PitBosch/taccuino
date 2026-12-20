@@ -53,13 +53,65 @@ def service_log(lines: int = 200) -> str:
     return "\n".join(text.splitlines()[-lines:])
 
 
+def service_installed() -> bool:
+    """True if the scheduled task exists (`taccuino update` keeps a no-service install without one)."""
+    try:
+        return subprocess.run(["schtasks", "/Query", "/TN", TASK], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def _ps(v) -> str:
+    """A PowerShell single-quoted literal (paths can hold an apostrophe: C:\\Users\\O'Brien)."""
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+# Runs in its own console after `taccuino update` has exited. Windows cannot replace a file that a running program
+# has open, so it first waits (at most 2 minutes) until no program of this install is running: the daemon, the
+# console, captions, a live worker (every one of them runs an .exe from the tool's venv or taccuino.exe). The result
+# goes to update.log; the window stays open so a failure can be read.
+_UPDATE_PS = r"""
+$venv = @VENV@; $log = @LOG@
+function Busy { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath -and
+    ($_.ExecutablePath.StartsWith($venv + '\', 'OrdinalIgnoreCase') -or
+     (Split-Path -Leaf $_.ExecutablePath) -ieq 'taccuino.exe') }) }
+$until = (Get-Date).AddMinutes(2)
+while ((Busy).Count -gt 0 -and (Get-Date) -lt $until) {
+    Write-Host 'Waiting for Taccuino to close (daemon, console, captions) ...'; Start-Sleep -Seconds 2 }
+@ENV@
+try {
+    irm @URL@ | iex
+    Set-Content -Path $log -Value "ok $env:TACCUINO_REF" -Encoding UTF8
+} catch {
+    Set-Content -Path $log -Value "failed: $($_.Exception.Message)" -Encoding UTF8
+    Write-Host 'The upgrade failed. Close every Taccuino window and run: taccuino update' -ForegroundColor Red
+} finally {
+    if (-not $env:TACCUINO_UPDATE_NO_PAUSE) { Read-Host 'Press Enter to close' }
+}
+"""
+
+
+def update_script(repo: str, ref: str, env: dict, log) -> str:
+    sets = "\n".join(f"$env:{k} = {_ps(v)}" for k, v in {"TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env}.items())
+    return (_UPDATE_PS.replace("@VENV@", _ps(sys.prefix)).replace("@LOG@", _ps(log)).replace("@ENV@", sets)
+            .replace("@URL@", _ps(f"https://raw.githubusercontent.com/{repo}/{ref}/install.ps1")))
+
+
 def run_installer(repo: str, ref: str, env: dict) -> bool:
     """Re-runs install.ps1 at `ref` in a new console window and returns at once (True = started in the background).
-    It must not run inside this process: uv replaces taccuino.exe, which is locked while we are alive."""
-    sets = "".join(f"$env:{k}='{v}';" for k, v in {"TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env}.items())
-    ps = (f"Start-Sleep -Seconds 3;{sets}"
-          f"irm https://raw.githubusercontent.com/{repo}/{ref}/install.ps1 | iex;"
-          "Read-Host 'Press Enter to close'")
-    subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-Command", ps],
-                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10), close_fds=True)
+    It must not run inside this process: uv replaces taccuino.exe and the venv, which are locked while we are alive."""
+    from ...config import DATA_DIR  # imported here: config imports platforms
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    log = DATA_DIR / "update.log"
+    log.unlink(missing_ok=True)
+    script = DATA_DIR / "update.ps1"
+    script.write_text(update_script(repo, ref, env, log), encoding="utf-8-sig")  # BOM: PowerShell 5.1 reads UTF-8
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "ByPass", "-File", str(script)]
+    new_console = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
+    # out of the job of uv's taccuino.exe launcher, which may kill its children when it exits
+    breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    try:
+        subprocess.Popen(cmd, creationflags=new_console | breakaway, close_fds=True)
+    except OSError:  # the job does not allow breaking away
+        subprocess.Popen(cmd, creationflags=new_console, close_fds=True)
     return True

@@ -201,8 +201,10 @@ taccuino send-diagnostic ["note"] [--yes|--save]   (also: taccuino send diagnost
 than a day it asks the GitHub releases API for the newest `vX.Y.Z` release in the background. This is an anonymous
 read: no identifier, no usage data, nothing about the machine is sent. If a newer release exists, the console shows a
 one-line notice. `taccuino update` stops the daemon and runs the installer again at that tag: settings, models,
-meetings and notes stay, and OpenVINO is kept if it was installed. On Windows the installer opens in a new window
-(the running program cannot replace itself). Turn the check off with `taccuino config check_updates false` or
+meetings and notes stay, OpenVINO is kept if it was installed, and an install without the start-at-login service
+stays without it. On Windows the installer opens in a new window (the running program cannot replace itself): it
+waits until every Taccuino window (console, captions) is closed, then writes the result to `<data>/update.log`.
+Turn the check off with `taccuino config check_updates false` or
 `TACCUINO_NO_UPDATE_CHECK=1`.
 
 **Logs.** On Windows the daemon writes `<data>/daemon.log` (rotated at 5 MB, one previous file kept); on Linux use
@@ -211,7 +213,8 @@ meetings and notes stay, and OpenVINO is kept if it was installed. On Windows th
 
 **`taccuino send-diagnostic`.** Prints a short report: Taccuino/Python/OS versions, RAM and CPU level, profile and
 model, harness name, the last crash and the last 200 lines of the daemon log. Home folder, user name, notes and vault
-paths, e-mail addresses and quoted text (such as meeting titles) are masked; audio, transcripts and notes are never
+paths and what follows them (project folders, note titles), the computer's name, e-mail addresses and quoted text
+(such as meeting titles) are masked; audio, transcripts and notes are never
 included. Nothing is sent until you answer `y`; then the report goes to the project's Sentry and you get a report id.
 With `--save` (or `diagnostics_dsn = off`, or if sending fails) it is saved as a zip in `<data>/diagnostics/` to attach
 to a [GitHub issue](https://github.com/PitBosch/taccuino/issues/new). Nothing is ever sent automatically.

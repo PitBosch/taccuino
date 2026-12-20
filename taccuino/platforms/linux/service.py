@@ -56,13 +56,24 @@ def service_log(lines: int = 200) -> str:
     return r.stdout if r.returncode == 0 else ""
 
 
+def service_installed() -> bool:
+    """True if the systemd user unit exists (`taccuino update` keeps a no-service install without one)."""
+    return UNIT.exists()
+
+
 def run_installer(repo: str, ref: str, env: dict) -> bool:
-    """Re-runs install.sh at `ref` in this terminal (files in use can be replaced on Linux). False = ran here."""
+    """Re-runs install.sh at `ref` in this terminal (files in use can be replaced on Linux). False = ran here.
+    The script is downloaded first: with `curl … | sh` a failed download would look like a successful upgrade."""
     import os
+    import tempfile
     url = f"https://raw.githubusercontent.com/{repo}/{ref}/install.sh"
-    fetch = f"curl -LsSf {url}" if shutil.which("curl") else f"wget -qO- {url}"
-    r = subprocess.run(["sh", "-c", f"{fetch} | sh"],
-                       env={**os.environ, "TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env})
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "install.sh"
+        fetch = (["curl", "-LsSf", "-o", str(script), url] if shutil.which("curl")
+                 else ["wget", "-qO", str(script), url])
+        if subprocess.run(fetch).returncode or not script.exists() or not script.stat().st_size:
+            sys.exit(f"could not download {url}")
+        r = subprocess.run(["sh", str(script)], env={**os.environ, "TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env})
     if r.returncode:
         sys.exit(f"the installer failed (exit {r.returncode})")
     return False

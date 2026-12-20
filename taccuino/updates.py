@@ -51,9 +51,12 @@ def fetch_latest(timeout: float = 4.0) -> str | None:
 
 def _read_cache() -> dict:
     try:
-        return json.loads(CACHE_PATH.read_text())
+        c = json.loads(CACHE_PATH.read_text())
     except (OSError, ValueError):
         return {}
+    if not isinstance(c, dict) or not isinstance(c.get("checked", 0), (int, float)):
+        return {}
+    return c
 
 
 def refresh() -> str | None:
@@ -95,13 +98,25 @@ def notice(s, background: bool = True) -> str | None:
 
 def _installed_extras() -> dict:
     """Installer options that keep what this install already has."""
+    import importlib.util
+    from . import platforms
     env = {}
-    try:
-        import openvino  # noqa: F401
+    if importlib.util.find_spec("openvino") is not None:
         env["TACCUINO_WHISPER"] = "1"  # otherwise the upgrade would drop OpenVINO
-    except ImportError:
-        pass
+    if not platforms.service_installed():
+        env["TACCUINO_NO_SERVICE"] = "1"  # otherwise the installer would start recording at every login
     return env
+
+
+def _wait_daemon_exit(timeout: float = 60.0) -> bool:
+    """The daemon deletes state.json as its very last step: wait for that (closing a recording takes a moment)."""
+    from .config import STATE_PATH
+    end = time.time() + timeout
+    while time.time() < end:
+        if not STATE_PATH.exists():
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def update(yes: bool = False, ref: str = "") -> None:
@@ -131,12 +146,15 @@ def update(yes: bool = False, ref: str = "") -> None:
             print("Nothing done.")
             return
     from .cli import _send, _state
+    extras = _installed_extras()
     if _state():
         print("Stopping the daemon (a recording in progress is closed and kept) …")
         _send("quit")
-    if platforms.run_installer(REPO, ref, _installed_extras()):
-        print("The installer is running in a new window. Close any other Taccuino window (captions, console) so "
-              "Windows can replace the program.")
+        if not _wait_daemon_exit():
+            sys.exit("The daemon did not stop within a minute: nothing was upgraded. Try again in a moment.")
+    if platforms.run_installer(REPO, ref, extras):
+        print("The installer is running in a new window: it waits until every Taccuino window (captions, console) is "
+              "closed, so Windows can replace the program. Result in " + str(DATA_DIR / "update.log"))
     else:
         CACHE_PATH.unlink(missing_ok=True)
         print(f"Taccuino upgraded to {ref}.")

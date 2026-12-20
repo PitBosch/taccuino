@@ -49,9 +49,11 @@ def record_crash(exc: BaseException) -> None:
 
 def last_crash() -> dict | None:
     try:
-        return json.loads(CRASH_PATH.read_text())
+        c = json.loads(CRASH_PATH.read_text())
     except (OSError, ValueError):
         return None
+    ok = isinstance(c, dict) and isinstance(c.get("traceback"), str) and isinstance(c.get("time"), (int, float))
+    return c if ok else None
 
 
 def crash_notice() -> str | None:
@@ -66,6 +68,10 @@ def crash_notice() -> str | None:
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _QUOTED = re.compile(r'"[^"\n]{1,200}"')
+# what follows a notes/vault folder is a project folder and a meeting title ("written <notes>/ACME/… Kickoff.md")
+_UNDER = re.compile(r"(<notes>|<vault>)[\\/][^\n]*")
+# log lines that carry meeting content: the folder chosen for live notes, the LLM's reason for a split
+_CONTENT = [re.compile(r"(live notes: [^\n]*?→ )[^\n]*"), re.compile(r"(split at [\d:]+: )[^\n]*")]
 
 
 def redact(text: str, s=None) -> str:
@@ -83,14 +89,19 @@ def redact(text: str, s=None) -> str:
         if len(path) > 3:
             for variant in {path, path.replace("\\", "/"), path.replace("/", "\\")}:
                 text = text.replace(variant, label)
+    text = _UNDER.sub(r"\1/…", text)
+    for rx in _CONTENT:
+        text = rx.sub(r"\1…", text)
     text = _EMAIL.sub("<email>", text)
     text = _QUOTED.sub('"…"', text)
     try:
         user = getpass.getuser()
     except Exception:
         user = ""
-    if len(user) >= 3:
-        text = re.sub(rf"(?<![\w]){re.escape(user)}(?![\w])", "<user>", text, flags=re.IGNORECASE)
+    # the journal prints the computer's name on every line
+    for word, label in ((user, "<user>"), (platform.node().split(".")[0], "<host>")):
+        if len(word) >= 3:
+            text = re.sub(rf"(?<![\w]){re.escape(word)}(?![\w])", label, text, flags=re.IGNORECASE)
     return text
 
 
@@ -244,6 +255,8 @@ def run(s, note: str = "", yes: bool = False, save_only: bool = False) -> None:
         path = save_zip(text)
         print(f"Sending failed ({e}). Saved {path}: attach it to a new issue: {ISSUES_URL}")
         return
-    if CRASH_PATH.exists():
+    try:  # not offered again (os.replace can fail on Windows if another process has the file open)
         CRASH_PATH.replace(CRASH_PATH.with_name("last_crash.sent.json"))
+    except OSError:
+        pass
     print(f"Sent, thank you. Report id: {event_id} (mention it if you open an issue).")
