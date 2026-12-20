@@ -44,7 +44,7 @@ jobs:
           $u
           if ($installed -eq $latest) {
             if ($code -ne 0 -or ($u -join "`n") -notmatch 'is up to date') { throw 'update should say up to date' }
-          } else { Write-Host "installed $installed, latest $latest: the up-to-date path is not checked" }
+          } else { Write-Host "installed ${installed}, latest ${latest}: the up-to-date path is not checked" }
           $global:LASTEXITCODE = 0
       - name: send-diagnostic preview (nothing is sent)
         shell: powershell
