@@ -165,6 +165,8 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 Use a meeting folder path or its ID with `taccuino export`. The subtitle file is written next to the meeting's
 Markdown note, or as `transcript.srt`/`transcript.vtt` in the meeting folder if no note is available.
 Export uses the saved `live.jsonl` without transcribing audio, and will not overwrite an existing subtitle file.
+Cues carry Haiku's corrections and the voice names, as in the console. With `final_transcribe` on, the note comes
+from the re-transcription, so the subtitles (from the live transcript) may differ from it.
 
 ## Settings
 
