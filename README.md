@@ -42,7 +42,7 @@ curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh
 The script ([install.ps1](install.ps1), [install.sh](install.sh): read it first if you like) installs
 [uv](https://github.com/astral-sh/uv) and a private Python for your user, Taccuino, the transcription model and its
 prebuilt library, ffmpeg if missing (portable copy on Windows), and a service that starts at login. Run it again to
-upgrade; `-Uninstall` / `--uninstall` removes it and keeps your notes. On Windows you can also download
+upgrade (or `taccuino update`; the console tells you when a new release is out); `-Uninstall` / `--uninstall` removes it and keeps your notes. On Windows you can also download
 `Install-Taccuino.cmd` from the [latest release](https://github.com/PitBosch/taccuino/releases/latest) and
 double-click it. Details:
 [Windows](docs/windows/README.md) · [Linux](docs/linux/README.md) · have your agent do it: open Claude Code in the repo

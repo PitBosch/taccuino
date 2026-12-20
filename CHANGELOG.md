@@ -9,6 +9,12 @@
 - Wake words: `taccuino wake YourName "your project"` gives a silent notification (tray balloon on Windows,
   `notify-send` on Linux) when a remote participant says one of them during a call while you are not talking. The
   notification only says "Wake": no text from the call, safe when the screen is shared.
+- Update notice: once a day the console asks GitHub for the latest release (anonymous read, can be turned off with
+  `check_updates`); `taccuino update` re-runs the installer at that release. `taccuino version [--check]`.
+- `taccuino send-diagnostic` (also `taccuino send diagnostic`): a short, masked report (versions, hardware, last
+  crash, log tail; never audio or transcripts), shown in full and sent to the developers only after you confirm;
+  `--save` keeps it as a zip for a GitHub issue.
+- The daemon remembers an unexpected crash and the console offers to report it; `daemon.log` on Windows is rotated.
 
 ## [0.1.0] - 2026-12-12
 
