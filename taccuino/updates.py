@@ -77,9 +77,21 @@ def enabled(s) -> bool:
     return bool(getattr(s, "check_updates", True)) and not os.environ.get("TACCUINO_NO_UPDATE_CHECK")
 
 
+_INSTALLED = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(.*)$")
+
+
+def _installed(v: str) -> tuple[int, int, int, int] | None:
+    """The installed version, pre-releases included: 0.2.0rc1 sorts below 0.2.0, so a release candidate is told
+    when the final release is out."""
+    m = _INSTALLED.match(v)
+    if not m or m.groups()[:3] == ("0", "0", "0"):  # 0.0.0…: a checkout, not an install: stay quiet
+        return None
+    return (*(int(x) for x in m.groups()[:3]), 0 if m.group(4) else 1)
+
+
 def available(latest: str | None, current: str | None = None) -> bool:
-    cur, new = parse(current or current_version()), parse(latest or "")
-    return bool(cur and new and new > cur)
+    cur, new = _installed(current or current_version()), parse(latest or "")
+    return bool(cur and new and (*new, 1) > cur)
 
 
 def notice(s, background: bool = True) -> str | None:

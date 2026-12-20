@@ -26,6 +26,12 @@ class ReleaseTags(unittest.TestCase):
         self.assertFalse(updates.available(None, "0.1.0"))
         self.assertFalse(updates.available("v0.2.0", "0.0.0.dev1"))  # unknown local version: stay quiet
 
+    def test_release_candidate_is_told_about_the_final_release(self):
+        self.assertTrue(updates.available("v0.2.0", "0.2.0rc1"))
+        self.assertTrue(updates.available("v0.3.0", "0.2.0rc1"))
+        self.assertFalse(updates.available("v0.1.0", "0.2.0rc1"))
+        self.assertFalse(updates.available("v0.2.0", "0.2.0"))
+
 
 class Notice(unittest.TestCase):
     def setUp(self):

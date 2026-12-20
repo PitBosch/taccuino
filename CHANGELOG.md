@@ -2,18 +2,27 @@
 
 ## [Unreleased]
 
+## [0.2.0rc1] - 2026-12-20
+
+Pre-release for testing; not offered by the update check.
+
+- Linux tray icon (StatusNotifierItem over D-Bus, no GTK): same coloured dot and actions as on Windows; on by
+  default on both systems (KDE, XFCE, GNOME with the AppIndicator extension).
+- `taccuino export MEETING --srt|--vtt`: the live transcript as subtitles, with Haiku's corrections and the speaker
+  names, written next to the note (thanks @isOxygen, #19).
 - Windows: the microphone is also detected from the active WASAPI capture sessions, so a call is recorded
   even when the microphone privacy registry does not report the app (seen with the new Teams on a managed
   Windows 11 machine: `taccuino status` showed "nobody" during a call). The probe runs on its own thread with a
   1-second timeout, so a hung audio service leaves the registry check working.
 - Wake words: `taccuino wake YourName "your project"` gives a silent notification (tray balloon on Windows,
   `notify-send` on Linux) when a remote participant says one of them during a call while you are not talking. The
-  notification only says "Wake": no text from the call, safe when the screen is shared.
+  notification only says "Wake": no text from the call, safe when the screen is shared. Experimental on Windows:
+  the tray balloon has not been tried on a real machine yet.
 - Update notice: once a day the console asks GitHub for the latest release (anonymous read, can be turned off with
   `check_updates`); `taccuino update` re-runs the installer at that release. `taccuino version [--check]`.
 - `taccuino send-diagnostic` (also `taccuino send diagnostic`): a short, masked report (versions, hardware, last
-  crash, log tail; never audio or transcripts), shown in full and sent to the developers only after you confirm;
-  `--save` keeps it as a zip for a GitHub issue.
+  crash, log tail; never audio or transcripts), shown in full and saved as a zip to attach to a GitHub issue.
+  Sending it directly is not switched on yet.
 - The daemon remembers an unexpected crash and the console offers to report it; `daemon.log` on Windows is rotated.
 
 ## [0.1.0] - 2026-12-12
