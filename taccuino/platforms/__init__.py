@@ -14,11 +14,15 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   list_audio_devices()                 text listing the audio sources (for `taccuino devices`)
   mic_users(ignore_apps, ignore_pids)  apps currently using the microphone
   install_service() / uninstall_service()  start-at-login service (systemd user unit / Task Scheduler)
+  service_log(lines)                   tail of the daemon's log (journald / daemon.log), for `taccuino send-diagnostic`
+  run_installer(repo, ref, env)        re-runs install.sh / install.ps1 at `ref` (`taccuino update`); True = detached
+  service_installed()                  whether the start-at-login service exists (an update keeps it off if not)
   ffmpeg_hint                          how to install ffmpeg
   native_lib_name, build_hint          Parakeet library file name and how to install git/cmake/a compiler
   native_platform, cpu_simd()          name of the prebuilt library for this OS and the SIMD level the CPU runs
-  tray_supported, run_tray(controller)  Windows tray icon (`taccuino.tray.TrayController` supplies state and menu); Linux: unsupported
+  tray_supported, run_tray(controller)  tray icon (`taccuino.tray.TrayController` supplies state and menu): Win32 / StatusNotifierItem on D-Bus
   system_language()                    two-letter language of the user's locale (proposed by `taccuino setup`)
+  notify(title, body)                  silent desktop notification (wake words); Windows: shown by the tray, returns False
 
 Adding an operating system only takes a new folder with this interface.
 """

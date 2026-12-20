@@ -411,4 +411,7 @@ class Console:
 
 def run():
     os.environ.setdefault("PYTHONUNBUFFERED", "1")
+    from .updates import startup_notices
+    for n in startup_notices():
+        print(f"  {n}")
     Console().run()

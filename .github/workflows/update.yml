@@ -1,0 +1,165 @@
+# End-to-end check of `taccuino version --check`, `taccuino update` and `taccuino send-diagnostic` on clean runners,
+# installed the way users do (install.sh / install.ps1 with uv, from this very commit).
+# - The update check reads the real GitHub releases API (anonymous, read-only).
+# - `taccuino update` runs while the daemon (and, on Windows, another program from the install) is running: on
+#   Windows the installer must wait for them and then replace the program files that were in use.
+# - send-diagnostic only previews and saves the zip: nothing is ever sent (no DSN, and `--save`).
+name: update and diagnostics
+on:
+  pull_request:
+    paths: [install.sh, install.ps1, pyproject.toml, taccuino/**, .github/workflows/update.yml]
+  workflow_dispatch:
+
+env:
+  REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  REF: ${{ github.event.pull_request.head.sha || github.sha }}
+  # the update installs the branch, so the install can be told apart from the first one (installed by commit)
+  BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+  TACCUINO_NO_DOWNLOAD: "1"
+  TACCUINO_DIAGNOSTICS_DSN: "off"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install (as users do, no service)
+        shell: powershell
+        run: |
+          $env:TACCUINO_HOME = "$env:RUNNER_TEMP\tachome"
+          & .\install.ps1 -Repo $env:REPO -Ref $env:REF -NoService -NoDownload
+      - name: version, update check, update when up to date
+        shell: powershell
+        run: |
+          $env:TACCUINO_HOME = "$env:RUNNER_TEMP\tachome"; $env:PYTHONUTF8 = 1
+          $env:Path = "$HOME\.local\bin;$env:Path"
+          $ErrorActionPreference = 'Continue'
+          $v = taccuino version --check 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
+          $v
+          if (($v -join "`n") -match 'rate limit') { Write-Host '::warning::GitHub API rate limit on this runner: check skipped'; $global:LASTEXITCODE = 0; exit 0 }
+          if ($code -ne 0) { throw "version --check exit $code" }
+          if (($v -join "`n") -notmatch 'latest release: v\d+\.\d+\.\d+') { throw 'no release read from GitHub' }
+          $installed = ($v[0] -split ' ')[1]; $latest = [regex]::Match(($v -join "`n"), 'latest release: v(\S+)').Groups[1].Value
+          $u = taccuino update 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
+          $u
+          if ($installed -eq $latest) {
+            if ($code -ne 0 -or ($u -join "`n") -notmatch 'is up to date') { throw 'update should say up to date' }
+          } else { Write-Host "installed ${installed}, latest ${latest}: the up-to-date path is not checked" }
+          $global:LASTEXITCODE = 0
+      - name: send-diagnostic preview (nothing is sent)
+        shell: powershell
+        run: |
+          $env:TACCUINO_HOME = "$env:RUNNER_TEMP\tachome"; $env:PYTHONUTF8 = 1
+          $env:Path = "$HOME\.local\bin;$env:Path"
+          $ErrorActionPreference = 'Continue'
+          $out = "$env:RUNNER_TEMP\Notes"
+          taccuino config output_dir $out
+          # a daemon log and a crash like real ones, with things that must not leave the machine
+          $log = "10:00:01 written $out\Clients\ACME\2026-01-02 Kickoff with ACME.md`r`n" +
+                 "10:00:02 model in $HOME\models, mail jane.doe@example.com, user $env:USERNAME`r`n" +
+                 "live notes: +3 (00:10-00:12) -> x`r`n"
+          [IO.File]::WriteAllText("$env:TACCUINO_HOME\daemon.log", $log)
+          $crash = @{ time = 1767225600; version = '0.1.0'; traceback = "Traceback:`n  File `"$HOME\x.py`"`nValueError: boom" } | ConvertTo-Json
+          [IO.File]::WriteAllText("$env:TACCUINO_HOME\last_crash.json", $crash)
+          $r = taccuino send-diagnostic "ci preview" --save 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
+          $r; $t = $r -join "`n"
+          if ($code -ne 0) { throw "send-diagnostic --save exit $code" }
+          foreach ($want in 'taccuino: ', 'os: Windows', 'note: ci preview', 'ValueError: boom', 'Nothing was sent', 'written <notes>') {
+            if (-not $t.Contains($want)) { throw "missing in the report: $want" } }
+          foreach ($leak in 'ACME', 'Kickoff', 'jane.doe', $HOME, "user $env:USERNAME") {
+            if ($t.Contains($leak)) { throw "not masked: $leak" } }
+          $zip = Get-ChildItem "$env:TACCUINO_HOME\diagnostics\*.zip"
+          if (-not $zip) { throw 'zip not saved' }
+          # with a destination but no terminal to confirm, it must refuse (the address is unreachable anyway)
+          $env:TACCUINO_DIAGNOSTICS_DSN = 'https://key@127.0.0.1:9/1'
+          $r = taccuino send-diagnostic 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
+          if ($code -eq 0 -or ($r -join "`n") -notmatch 'No terminal to confirm') { $r; throw 'sent without confirmation?' }
+          $global:LASTEXITCODE = 0
+      - name: update while the daemon and another Taccuino program are running
+        shell: powershell
+        run: |
+          $env:TACCUINO_HOME = "$env:RUNNER_TEMP\tachome"; $env:PYTHONUTF8 = 1
+          $env:Path = "$HOME\.local\bin;$env:Path"
+          $env:TACCUINO_UPDATE_NO_PAUSE = 1   # the installer window would wait for Enter
+          $ErrorActionPreference = 'Continue'
+          $tool = Join-Path (uv tool dir).Trim() 'taccuino'
+          Start-Process -FilePath (Get-Command taccuino).Source -ArgumentList daemon -WindowStyle Hidden
+          for ($i = 0; $i -lt 60 -and ((taccuino status) -join '') -match 'not running'; $i++) { Start-Sleep 1 }
+          taccuino status
+          if (((taccuino status) -join '') -match 'not running') { Get-Content "$env:TACCUINO_HOME\daemon.log" -Tail 50; throw 'daemon did not start' }
+          # a program from the install that stays open for 25 s more (like a captions window): the installer must wait
+          $busy = Start-Process -FilePath "$tool\Scripts\python.exe" -ArgumentList '-c', '"import time; time.sleep(40)"' -WindowStyle Hidden -PassThru
+          $u = taccuino update --yes --ref $env:BRANCH 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
+          $u
+          if ($code -ne 0) { throw "update exit $code" }
+          if (($u -join "`n") -notmatch 'Stopping the daemon') { throw 'the daemon was not stopped' }
+          if (($u -join "`n") -notmatch 'new window') { throw 'the installer was not started in a new window' }
+          $logf = "$env:TACCUINO_HOME\update.log"
+          function Last { if (Test-Path $logf) { (Get-Content $logf | Select-Object -Last 1) } }
+          for ($i = 0; $i -lt 600 -and "$(Last)" -notmatch '^(ok|failed)'; $i++) { Start-Sleep 1 }
+          "--- update.log"; Get-Content $logf; "---"
+          if ("$(Last)" -notmatch '^ok ') { throw 'the upgrade did not succeed' }
+          # the installer ran only after the program that kept the install busy had exited
+          $m = [regex]::Match((Get-Content $logf -Raw), 'nothing in use at (\S+):')
+          if (-not $m.Success) { throw 'no wait step in update.log' }
+          $ran = [datetime]::Parse($m.Groups[1].Value)
+          "busy program exited at $($busy.ExitTime.ToString('o')), installer started at $($ran.ToString('o'))"
+          if (-not $busy.HasExited -or $busy.ExitTime -gt $ran) { throw 'the installer did not wait for the running program' }
+          $du = Get-ChildItem -Recurse -Filter direct_url.json "$tool\Lib\site-packages" | Where-Object { $_.DirectoryName -match 'taccuino-[\d.]+\.dist-info' }
+          $url = Get-Content $du.FullName -Raw; "installed from: $url"
+          if (-not $url.Contains("/archive/$env:BRANCH.zip")) { throw 'the new version was not installed' }
+          $v = taccuino version 2>&1; $v
+          if ($LASTEXITCODE -ne 0) { throw 'taccuino does not run after the update' }
+          if (((taccuino status) -join '') -notmatch 'not running') { throw 'no service: the daemon must stay stopped' }
+          if (schtasks /Query /TN Taccuino 2>$null) { throw 'the update registered a service the install did not have' }
+          $global:LASTEXITCODE = 0
+      - name: Uninstall
+        if: always()
+        shell: powershell
+        run: |
+          # a failed run can leave the daemon or the test program running: they would keep the files in use
+          Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -match 'uv\\tools\\taccuino|taccuino\.exe' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep 2
+          & .\install.ps1 -Uninstall
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TACCUINO_HOME: ${{ github.workspace }}/../tachome
+    steps:
+      - uses: actions/checkout@v5
+      - run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Install (as users do, no service)
+        run: TACCUINO_REPO="$REPO" TACCUINO_REF="$REF" sh install.sh --no-service --no-download
+      - name: version, update check, send-diagnostic preview, update while the daemon runs
+        run: |
+          set -eu
+          export PATH="$HOME/.local/bin:$PATH"
+          taccuino version --check > v.txt 2>&1 || true
+          cat v.txt
+          if grep -q 'rate limit' v.txt; then echo "::warning::GitHub API rate limit on this runner: check skipped"
+          else grep -Eq 'latest release: v[0-9]+\.[0-9]+\.[0-9]+' v.txt; fi
+          taccuino send-diagnostic "ci preview" --save | tee d.txt
+          grep -q 'Nothing was sent' d.txt
+          grep -q 'note: ci preview' d.txt
+          # the report is everything before the local "Saved <path>" line
+          if sed '/^Saved /,$d' d.txt | grep -q "$HOME"; then echo "home folder not masked"; exit 1; fi
+          ls "$TACCUINO_HOME"/diagnostics/*.zip
+          taccuino daemon > daemon.out 2>&1 &
+          for i in $(seq 60); do taccuino status | grep -q 'not running' || break; sleep 1; done
+          if taccuino status | grep -q 'not running'; then cat daemon.out; exit 1; fi
+          taccuino update --yes --ref "$BRANCH" | tee u.txt
+          grep -q 'Stopping the daemon' u.txt
+          grep -q "upgraded to $BRANCH" u.txt
+          url=$(cat "$(uv tool dir)"/taccuino/lib/python*/site-packages/taccuino-*.dist-info/direct_url.json)
+          echo "installed from: $url"
+          echo "$url" | grep -q "/archive/$BRANCH.tar.gz"
+          taccuino status | grep -q 'not running'
+          test ! -e ~/.config/systemd/user/taccuino.service
+          taccuino version
+      - name: Uninstall
+        if: always()
+        run: sh install.sh --uninstall

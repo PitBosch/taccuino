@@ -42,7 +42,7 @@ curl -LsSf https://raw.githubusercontent.com/PitBosch/taccuino/master/install.sh
 The script ([install.ps1](install.ps1), [install.sh](install.sh): read it first if you like) installs
 [uv](https://github.com/astral-sh/uv) and a private Python for your user, Taccuino, the transcription model and its
 prebuilt library, ffmpeg if missing (portable copy on Windows), and a service that starts at login. Run it again to
-upgrade; `-Uninstall` / `--uninstall` removes it and keeps your notes. On Windows you can also download
+upgrade (or `taccuino update`; the console tells you when a new release is out); `-Uninstall` / `--uninstall` removes it and keeps your notes. On Windows you can also download
 `Install-Taccuino.cmd` from the [latest release](https://github.com/PitBosch/taccuino/releases/latest) and
 double-click it. Details:
 [Windows](docs/windows/README.md) · [Linux](docs/linux/README.md) · have your agent do it: open Claude Code in the repo
@@ -139,7 +139,11 @@ Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-
 5. **Your vocabulary**: names, projects and jargon from a `Vocabulary.md` in your vault boost both the transcription
    and the notes.
 6. **Pause and skip**: `taccuino pause 1h`, `taccuino skip` (deletes the current recording and ignores this call). On
-   Windows a tray icon shows the state (green listening, red recording, amber paused) with the same actions.
+   Windows and on Linux desktops a tray icon shows the state (green listening, red recording, amber paused) with the
+   same actions.
+7. **Wake words**: `taccuino wake YourName "your project"` and you get a silent notification when someone in the call
+   says one of them while you are not talking (a tray balloon on Windows, a desktop notification on Linux; it says
+   "Wake: " and the word heard, nothing from the call).
 
 Taccuino **never plays any sound**. Notes are written in the language spoken in the meeting.
 

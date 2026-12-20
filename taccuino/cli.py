@@ -16,7 +16,9 @@
   taccuino resume                 automatic recording on again
   taccuino skip                   this call must not be recorded: stops and DELETES the recording in progress and
                                   ignores the microphone until the app releases it
-  taccuino tray                   Windows tray icon (started by the daemon; see the `tray` setting)
+  taccuino wake [WORDS…|off]      silent notification when someone in the call says one of WORDS (your name, a
+                                  project…; a phrase goes in quotes); no argument: shows them; off: no words
+  taccuino tray                   tray icon, Windows and Linux desktops (started by the daemon; `tray` setting)
   taccuino split [DIR [MM:SS]]    no arguments: closes the meeting and opens a new one (back-to-back calls);
                                   with DIR: splits a recording (at MM:SS, or where Haiku decides)
   taccuino note "text"            note for the secretary (Haiku): note + optional Jira task
@@ -24,6 +26,7 @@
   taccuino vocabulary [--show]    Haiku builds the vocabulary (names, projects, terms) from the Obsidian vault
   taccuino process FILE|DIR       processes an audio/video file or a meeting folder
   taccuino summarize DIR          regenerates only the LLM's notes
+  taccuino export MEETING --srt|--vtt  exports the live transcript as subtitles
   taccuino list                   latest processed meetings
   taccuino devices                OpenVINO devices and audio sources
   taccuino doctor                 checks requirements and configuration (read-only)
@@ -31,6 +34,11 @@
   taccuino download               downloads the models (ASR + diarization) and the native library if needed
   taccuino parakeet-build         builds the native library from source instead (git + cmake + a compiler)
   taccuino config [KEY [VALUE]]   shows/changes the settings
+  taccuino version [--check]      installed version (with --check: asks GitHub for the latest release)
+  taccuino update [--yes]         upgrades to the latest release (re-runs the installer; settings and notes stay)
+  taccuino send-diagnostic ["note"] [--yes|--save]
+                                  shows a short report (versions, hardware, last crash, log tail; never audio or
+                                  transcripts) and sends it to the developers only if you confirm; --save: zip only
 
 The old Italian command names (riassumi, chiedi, sottotitoli, vocabolario) still work.
 """
@@ -53,7 +61,8 @@ from . import pause as pause_mod
 from .config import CONTROL_PATH, DATA_DIR, MEETINGS_DIR, STATE_PATH, load_settings, save_settings
 
 # old Italian command names, kept so scripts and habits keep working
-ALIASES = {"riassumi": "recap", "chiedi": "ask", "sottotitoli": "captions", "vocabolario": "vocabulary"}
+ALIASES = {"riassumi": "recap", "chiedi": "ask", "sottotitoli": "captions", "vocabolario": "vocabulary",
+           "diagnostic": "send-diagnostic"}
 
 
 def _state():
@@ -78,6 +87,28 @@ def _send(cmd: str):
         if not CONTROL_PATH.exists():
             return
     sys.exit("The daemon did not answer.")
+
+
+def wake_command(s, words: list[str]) -> str:
+    """`taccuino wake`: shows, replaces (`wake Anna "budget review"`) or clears (`wake off`) the wake words.
+    Comma-separated words are split (`wake Anna,budget`). The live worker reads the change at once."""
+    from .wake import word_list
+    if not words:
+        return ("wake words: " + ", ".join(word_list(s.wake_words))) if word_list(s.wake_words) else \
+            'no wake words (e.g. taccuino wake YourName "your project")'
+    if [w.lower() for w in words] in (["off"], ["none"], ["no"]):
+        s.wake_words = []
+        save_settings(s)
+        return "wake words off"
+    out: list[str] = []
+    for w in words:
+        for part in w.split(","):
+            part = " ".join(part.split())
+            if part and part not in out:
+                out.append(part)
+    s.wake_words = out
+    save_settings(s)
+    return f"wake words: {', '.join(out)} (a silent notification when someone in the call says them)"
 
 
 def main(argv=None):
@@ -111,6 +142,7 @@ def main(argv=None):
     v.add_argument("--vault", default=""); v.add_argument("--show", action="store_true")
     sp = sub.add_parser("split"); sp.add_argument("dir", nargs="?"); sp.add_argument("at", nargs="?")
     sub.add_parser("pause").add_argument("duration", nargs="?", default="")
+    sub.add_parser("wake").add_argument("words", nargs="*")
     for c in ("resume", "skip", "tray"):
         sub.add_parser(c)
     sub.add_parser("start").add_argument("title", nargs="?", default="")
@@ -118,12 +150,39 @@ def main(argv=None):
     p = sub.add_parser("process"); p.add_argument("path"); p.add_argument("--title", default="")
     p.add_argument("--no-summary", action="store_true")
     sub.add_parser("summarize").add_argument("dir")
+    ex = sub.add_parser("export", help="export the live transcript as subtitles")
+    ex.add_argument("dir", metavar="MEETING", help="meeting folder path or ID")
+    formats = ex.add_mutually_exclusive_group(required=True)
+    formats.add_argument("--srt", action="store_true", help="write SubRip subtitles")
+    formats.add_argument("--vtt", action="store_true", help="write WebVTT subtitles")
     c = sub.add_parser("config"); c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
+    sub.add_parser("version").add_argument("--check", action="store_true")
+    u = sub.add_parser("update"); u.add_argument("--yes", action="store_true")
+    u.add_argument("--ref", default="", help="install this tag or branch instead of the latest release")
+    d = sub.add_parser("send-diagnostic", aliases=["diagnostic"])
+    d.add_argument("note", nargs="*", help="what happened, in a few words (optional)")
+    d.add_argument("--yes", action="store_true", help="send without asking (the report is still printed)")
+    d.add_argument("--save", action="store_true", help="only save the zip, send nothing")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["send"] and argv[1:2] in (["diagnostic"], ["diagnostics"]):  # `taccuino send diagnostic`
+        argv = ["send-diagnostic", *argv[2:]]
     a = ap.parse_args(argv)
     a.cmd = ALIASES.get(a.cmd, a.cmd)
     if IS_WIN and not sys.flags.utf8_mode and a.cmd not in ("daemon", "process"):
         print("⚠ Python is not in UTF-8 mode: run `setx PYTHONUTF8 1` once and reopen the terminal "
               "(otherwise accents and notes can get garbled).", file=sys.stderr)
+    if a.cmd == "export":
+        from .subtitles import export_subtitles
+        mdir = Path(a.dir).expanduser()
+        if not mdir.is_absolute() and not mdir.exists():
+            mdir = MEETINGS_DIR / a.dir
+        try:
+            print(export_subtitles(mdir, webvtt=a.vtt))
+        except FileExistsError as e:
+            sys.exit(f"Subtitle file already exists: {e.filename}")
+        except (OSError, ValueError) as e:
+            sys.exit(str(e))
+        return
     if a.profile:
         os.environ["TACCUINO_PROFILE"] = a.profile
     if a.cmd == "daemon":
@@ -218,6 +277,15 @@ def main(argv=None):
             if mem_parts:
                 print(f"memory: {', '.join(mem_parts)}")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
+        from .wake import word_list
+        if word_list(getattr(s, "wake_words", None)):
+            print(f"wake words: {', '.join(word_list(s.wake_words))}")
+        from .updates import startup_notices
+        for n in startup_notices(s):
+            print(n)
+
+    elif a.cmd == "wake":
+        print(wake_command(s, a.words))
 
     elif a.cmd == "pause":
         try:
@@ -326,6 +394,24 @@ def main(argv=None):
     elif a.cmd == "summarize":
         from .pipeline import resummarize
         resummarize(Path(a.dir).expanduser(), s)
+
+    elif a.cmd == "version":
+        from .updates import available, current_version, fetch_latest
+        print(f"taccuino {current_version()}")
+        if a.check:
+            try:
+                latest = fetch_latest(timeout=10)
+            except Exception as e:
+                sys.exit(f"could not reach GitHub: {e}")
+            print(f"latest release: {latest or 'none'}" + ("  →  taccuino update" if available(latest) else ""))
+
+    elif a.cmd == "update":
+        from .updates import update
+        update(a.yes, a.ref)
+
+    elif a.cmd == "send-diagnostic":
+        from .diagnostics import run as diagnose
+        diagnose(s, " ".join(a.note), a.yes, a.save)
 
     elif a.cmd == "config":
         from dataclasses import asdict

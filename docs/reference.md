@@ -48,6 +48,30 @@ For the whole call the daemon runs a **live worker** (a separate process, with t
 
 `taccuino config live_transcribe false` turns all this off. Console and captions read the worker's files.
 
+### Wake words
+
+`taccuino wake Anna "budget review"` sets the words (comma-separated also works; `taccuino wake` shows them,
+`taccuino wake off` clears them). During the call the live worker checks every sentence committed to the live
+transcript, about once a second: when a **remote participant** says one of the words you get a **silent**
+notification that says "Wake: " and the word heard (a word you chose). It never shows the sentence or the speaker, so
+it is harmless if your screen is shared and leaves nothing from the call in the system's notification history. Your own lines ("Me") never
+trigger it, and neither does a remote line said while you are talking (your line overlaps it or ended less than 3 s
+before): you are already in the conversation.
+
+- Matching ignores case, accents and punctuation; a word matches only whole (`Anna` does not match "Annalisa"); a
+  phrase matches as a sequence of words.
+- The same word notifies again only after `wake_cooldown_seconds` (120).
+- Windows: a balloon from the tray icon (so `tray` must be on); Focus / Do not disturb can hide it. Linux:
+  `notify-send` (package `libnotify-bin`), normal urgency (Do not disturb hides it), sound suppressed.
+- Screen sharing is not detected (Windows and Linux offer no reliable signal for it); the notification carries no
+  content, and turning on Do not disturb while presenting hides it.
+- It works on the raw live transcript, so a name the ASR gets wrong is missed: put it in your vocabulary. A sentence
+  is committed at the first pause or after 12 s, so the notification comes a few seconds after the word.
+- Events, with the sentence and who said it, are kept in the meeting folder (`wake.jsonl`), next to the transcript;
+  `<data>/wake.json` (read by the tray) holds only the time and the words.
+- Changes made with `taccuino wake` during a call apply at once. Nothing happens outside a recording (the live
+  worker runs only then), nor with `live_transcribe false`.
+
 ## Back-to-back calls in the same recording
 
 If the microphone is never released between two calls, the recording is a single one. Three ways to split it:
@@ -115,14 +139,19 @@ Choices, on purpose:
 - `taccuino status` and the console status bar show `⏸ paused until 15:30` or `○ skipping this call`. `state.json` has
   `paused`, `pause_until` and `skipping`.
 
-### Tray icon (Windows)
+### Tray icon
 
 The daemon starts `taccuino tray` (its own small process, so a bug there cannot touch the recording) when the `tray`
-setting is true (default on Windows; `taccuino config tray false` turns it off). A coloured dot: green listening, red
+setting is true (the default; `taccuino config tray false` turns it off). A coloured dot: green listening, red
 recording, amber paused or skipping, grey daemon not running. Menu (click): Pause 1 hour, Skip this call, Resume, Open
 notes folder, Quit Taccuino. The tray only reads `state.json` and writes the same control file as the CLI. It exits
-when the daemon is gone. It is plain `ctypes` (Shell_NotifyIcon), no pystray/Pillow: no extra dependency. On Linux
-`taccuino tray` says it is unsupported.
+when the daemon is gone.
+
+- **Windows**: plain `ctypes` (Shell_NotifyIcon), no pystray/Pillow: no extra dependency.
+- **Linux**: a StatusNotifierItem on the session D-Bus (through `jeepney`, pure Python, no GTK). KDE, XFCE, LXQt and
+  Cinnamon show it; GNOME needs the AppIndicator extension (on by default on Ubuntu). Without a desktop session bus
+  the daemon does not start it. A `config.json` saved before this version may hold `"tray": false` (the old Linux
+  default): `taccuino config tray true` turns it on.
 
 ## Console
 
@@ -152,14 +181,24 @@ taccuino setup [--yes] [--model parakeet-q4|turbo-q8-cpu|turbo-int8|turbo-int4|s
                [--profile parakeet|whisper-cpu|xe|npu|cpu]
                [--language it|en|…|auto] [--output-dir DIR] [--download] [--with-diarization] [--service]
 taccuino status | start [title] | stop | pause [DURATION] | resume | skip | split [DIR [MM:SS]] | note "text" | list
+taccuino wake [WORDS…|off]         silent notification when someone in the call says one of WORDS
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
+taccuino export MEETING --srt|--vtt  exports committed live subtitles
 taccuino download                  downloads the models and, if missing, the native library (prebuilt)
 taccuino parakeet-build [--portable avx2|avx512]   builds the native library from source (git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
 taccuino config [KEY [VALUE]]      shows or changes the settings
+taccuino version [--check] | update [--yes] [--ref TAG]
+taccuino send-diagnostic ["note"] [--yes|--save]   (also: taccuino send diagnostic)
 ```
+
+Use a meeting folder path or its ID with `taccuino export`. The subtitle file is written next to the meeting's
+Markdown note, or as `transcript.srt`/`transcript.vtt` in the meeting folder if no note is available.
+Export uses the saved `live.jsonl` without transcribing audio, and will not overwrite an existing subtitle file.
+Cues carry Haiku's corrections and the voice names, as in the console. With `final_transcribe` on, the note comes
+from the re-transcription, so the subtitles (from the live transcript) may differ from it.
 
 ## Settings
 
@@ -180,7 +219,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `llm_bin` | — | path of the `codex`/`gemini`/`opencode` executable (default: found on PATH) |
 | `claude_bin` | found on PATH | path of the `claude` executable |
 | `llm_extra_prompt` | — | extra instructions for the notes (`claude_extra_prompt`, its older name, is still read) |
-| `auto_detect` / `tray` | true / true on Windows | automatic recording; Windows tray icon (see [Pause and skip](#pause-and-skip)) |
+| `auto_detect` / `tray` | true / true | automatic recording; tray icon on Windows and Linux desktops (see [Tray icon](#tray-icon)) |
 | `ignore_apps` | ffmpeg, obs… | apps that open the microphone without being meetings |
 | `start_delay` / `stop_delay` | 5 s / 20 s | detection hysteresis |
 | `min_meeting_seconds` | 60 | below this duration the recording is discarded |
@@ -189,7 +228,34 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `num_speakers` / `cluster_threshold` | -1 / 0.6 | only with `final_transcribe` |
 | `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correction and notes during the call (0 = only at the end / never) |
 | `live_speakers` / `speaker_threshold` | true / 0.55 | distinct "Call A/B…" voices in the live transcript; similarity threshold (higher = more voices) |
+| `wake_words` / `wake_cooldown_seconds` | `[]` / 120 | see [Wake words](#wake-words); set them with `taccuino wake` |
 | `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
+| `check_updates` | true | once a day the console asks GitHub for the latest release (see [Updates and diagnostics](#updates-and-diagnostics)) |
+| `diagnostics_dsn` | — | where `send-diagnostic` sends the report (default: the project's Sentry, `PROJECT_DSN` in `diagnostics.py`); `off` = only save the zip |
+
+## Updates and diagnostics
+
+**Updates.** When the console (or `taccuino status`) opens, Taccuino reads `<data>/update_check.json`; if it is older
+than a day it asks the GitHub releases API for the newest `vX.Y.Z` release in the background. This is an anonymous
+read: no identifier, no usage data, nothing about the machine is sent. If a newer release exists, the console shows a
+one-line notice. `taccuino update` stops the daemon and runs the installer again at that tag: settings, models,
+meetings and notes stay, OpenVINO is kept if it was installed, and an install without the start-at-login service
+stays without it. On Windows the installer opens in a new window (the running program cannot replace itself): it
+waits until every Taccuino window (console, captions) is closed, then writes the result to `<data>/update.log`.
+Turn the check off with `taccuino config check_updates false` or
+`TACCUINO_NO_UPDATE_CHECK=1`.
+
+**Logs.** On Windows the daemon writes `<data>/daemon.log` (rotated at 5 MB, one previous file kept); on Linux use
+`journalctl --user -u taccuino`. If the daemon stops on an unexpected error, its traceback is kept in
+`<data>/last_crash.json` and the console suggests sending a report.
+
+**`taccuino send-diagnostic`.** Prints a short report: Taccuino/Python/OS versions, RAM and CPU level, profile and
+model, harness name, the last crash and the last 200 lines of the daemon log. Home folder, user name, notes and vault
+paths and what follows them (project folders, note titles), the computer's name, e-mail addresses and quoted text
+(such as meeting titles) are masked; audio, transcripts and notes are never
+included. Nothing is sent until you answer `y`; then the report goes to the project's Sentry and you get a report id.
+With `--save` (or `diagnostics_dsn = off`, or if sending fails) it is saved as a zip in `<data>/diagnostics/` to attach
+to a [GitHub issue](https://github.com/PitBosch/taccuino/issues/new). Nothing is ever sent automatically.
 
 ## Harness
 

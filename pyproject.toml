@@ -1,6 +1,6 @@
 [project]
 name = "taccuino"
-version = "0.1.0"
+version = "0.2.3"
 description = "Always-on meeting recorder for weak laptops: local transcription on the CPU (~200–300 MB of RAM), Markdown notes by your coding agent (Claude Code, Codex, Gemini CLI, opencode)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -23,6 +23,7 @@ dependencies = [
   "numpy",
   "prompt_toolkit>=3.0",
   "soundcard>=0.4.3; sys_platform == 'win32'",
+  "jeepney>=0.8; sys_platform == 'linux'",  # D-Bus for the tray icon (pure Python)
 ]
 
 [project.optional-dependencies]

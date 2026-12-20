@@ -234,7 +234,7 @@ class Daemon:
                 self.stop("(microphone free)")
 
     def _maybe_start_tray(self):
-        """Windows tray icon in its own process (a crash there never touches the recording)."""
+        """Tray icon (Windows, Linux desktops) in its own process (a crash there never touches the recording)."""
         if not (self.s.tray and platforms.tray_supported):
             return
         if self.tray is None or self.tray.poll() is not None:
@@ -301,6 +301,19 @@ def run():
         # with pythonw there is no console: everything goes to daemon.log
         from .config import DATA_DIR
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        f = open(DATA_DIR / "daemon.log", "a", buffering=1, encoding="utf-8")
+        path = DATA_DIR / "daemon.log"
+        try:  # keep it small: one previous file, a few MB each
+            if path.stat().st_size > 5 * 1024 * 1024:
+                path.replace(path.with_suffix(".log.1"))
+        except OSError:
+            pass
+        f = open(path, "a", buffering=1, encoding="utf-8")
         sys.stdout = sys.stderr = f
-    Daemon().loop()
+    try:
+        Daemon().loop()
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException as e:  # remembered so the console can offer `taccuino send-diagnostic`
+        from .diagnostics import record_crash
+        record_crash(e)
+        raise

@@ -28,6 +28,7 @@ CONFIG_PATH = DATA_DIR / "config.json"
 STATE_PATH = DATA_DIR / "state.json"
 CONTROL_PATH = DATA_DIR / "control"
 PAUSE_PATH = DATA_DIR / "pause.json"
+WAKE_PATH = DATA_DIR / "wake.json"  # last wake-word event (read by the tray)
 
 ASR_PROFILES = {
     "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~200–300 MB of RAM
@@ -76,8 +77,9 @@ class Settings:
 
     # --- automatic meeting detection ---
     auto_detect: bool = True
-    # Windows: the daemon starts a tray icon (listening/recording/paused, Pause/Skip/Resume menu)
-    tray: bool = platforms.IS_WIN
+    # tray icon started by the daemon (listening/recording/paused, Pause/Skip/Resume menu): Windows, and Linux desktops
+    # with a StatusNotifierItem host (KDE, XFCE, GNOME with the AppIndicator extension)
+    tray: bool = True
     # apps that keep the microphone open but are not meetings (binary name or application.name)
     ignore_apps: list = field(default_factory=lambda: ["ffmpeg", "pw-record", "parecord", "arecord",
                                                        "easyeffects", "obs", "speech-dispatcher"])
@@ -111,6 +113,10 @@ class Settings:
     live_speakers: bool = True
     # minimum cosine similarity to call two lines "the same voice" (higher = more voices); calibrate on real calls
     speaker_threshold: float = 0.55
+    # wake words: a silent notification when a remote participant says one of them (your name, a project…);
+    # case, accents and punctuation are ignored. Empty = off. Same word again only after the cooldown.
+    wake_words: list = field(default_factory=list)
+    wake_cooldown_seconds: float = 120.0
 
     # --- Jira (through Claude Code's Atlassian connector) ---
     jira_project: str = ""          # project key (empty = your personal project)
@@ -129,6 +135,13 @@ class Settings:
     vocabulary: str = ""  # recurring names/terms written by hand, e.g. "Kubernetes, Grafana"; added to the vault ones
     vault_path: str = ""  # Obsidian vault used for the vocabulary (empty = found automatically)
     vocab_refresh_days: float = 7.0  # every how many days the daemon rebuilds the vocabulary (0 = never)
+
+    # --- updates and diagnostics (see docs/reference.md#updates-and-diagnostics) ---
+    # once a day the console asks GitHub for the latest release (a plain read: nothing about you is sent)
+    check_updates: bool = True
+    # where `taccuino send-diagnostic` sends a report, only when you run it and confirm ("" = the project's default;
+    # "off" = never send, only save the zip)
+    diagnostics_dsn: str = ""
 
     @property
     def asr(self) -> tuple[str, str]:
