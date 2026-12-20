@@ -85,8 +85,9 @@ def _send(cmd: str):
 def wake_command(s, words: list[str]) -> str:
     """`taccuino wake`: shows, replaces (`wake Anna "budget review"`) or clears (`wake off`) the wake words.
     Comma-separated words are split (`wake Anna,budget`). The live worker reads the change at once."""
+    from .wake import word_list
     if not words:
-        return ("wake words: " + ", ".join(s.wake_words)) if s.wake_words else \
+        return ("wake words: " + ", ".join(word_list(s.wake_words))) if word_list(s.wake_words) else \
             'no wake words (e.g. taccuino wake YourName "your project")'
     if [w.lower() for w in words] in (["off"], ["none"], ["no"]):
         s.wake_words = []
@@ -242,8 +243,9 @@ def main(argv=None):
             if mem_parts:
                 print(f"memory: {', '.join(mem_parts)}")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
-        if getattr(s, "wake_words", None):
-            print(f"wake words: {', '.join(s.wake_words)}")
+        from .wake import word_list
+        if word_list(getattr(s, "wake_words", None)):
+            print(f"wake words: {', '.join(word_list(s.wake_words))}")
 
     elif a.cmd == "wake":
         print(wake_command(s, a.words))

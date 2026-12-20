@@ -68,43 +68,64 @@ class Watch(unittest.TestCase):
         self.lt.rows.append(Line(start, start + 2, speaker, text))
 
     def test_remote_line_notifies_own_line_does_not(self):
-        w = self.watch(["Pietro"])
-        self.add("Me", "sono Pietro", start=0.0)
-        self.add("Call A", "Pietro, cosa ne pensi?", start=10.0)
+        w = self.watch(["Giulia"])
+        self.add("Me", "sono Giulia", start=0.0)
+        self.add("Call A", "Giulia, cosa ne pensi?", start=10.0)
         events = w.check()
         self.assertEqual(len(events), 1)
         self.assertEqual(self.sent, [("Taccuino", "Wake")])  # nothing from the call on screen
         self.assertEqual(set(json.loads(self.wake_path.read_text(encoding="utf-8"))), {"t", "words"})
         logged = [json.loads(l) for l in (self.mdir / "wake.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(logged[0]["words"], ["Pietro"])
+        self.assertEqual(logged[0]["words"], ["Giulia"])
         self.assertEqual(w.check(), [])  # the same line is read once
 
     def test_cooldown_per_word(self):
-        w = self.watch(["Pietro", "budget"], cooldown=60)
-        self.add("Call", "Pietro?")
+        w = self.watch(["Giulia", "budget"], cooldown=60)
+        self.add("Call", "Giulia?")
         w.check()
         self.clock.t += 30
-        self.add("Call", "Pietro, ci sei? E il budget?")
-        self.assertEqual([e["words"] for e in w.check()], [["budget"]])  # Pietro still in cooldown
+        self.add("Call", "Giulia, ci sei? E il budget?")
+        self.assertEqual([e["words"] for e in w.check()], [["budget"]])  # Giulia still in cooldown
         self.clock.t += 31
-        self.add("Call", "Pietro!")
-        self.assertEqual([e["words"] for e in w.check()], [["Pietro"]])
+        self.add("Call", "Giulia!")
+        self.assertEqual([e["words"] for e in w.check()], [["Giulia"]])
 
     def test_lines_before_start_do_not_ring(self):
-        self.add("Call", "Pietro")  # already in live.jsonl when the worker (re)starts
-        w = self.watch(["Pietro"])
+        self.add("Call", "Giulia")  # already in live.jsonl when the worker (re)starts
+        w = self.watch(["Giulia"])
         self.assertEqual(w.check(), [])
         self.assertEqual(self.sent, [])
 
     def test_words_changed_during_the_call(self):
         w = self.watch([])
-        self.add("Call", "Pietro")
+        self.add("Call", "Giulia")
         self.assertEqual(w.check(), [])
-        self.config.write_text("{}")  # `taccuino wake Pietro` rewrote the config
-        with mock.patch.object(wake, "load_settings", return_value=Settings(wake_words=["Pietro"])):
+        self.config.write_text("{}")  # `taccuino wake Giulia` rewrote the config
+        with mock.patch.object(wake, "load_settings", return_value=Settings(wake_words=["Giulia"])):
             self.assertEqual(w.check(), [])  # old lines are not read back
-            self.add("Call", "Pietro, a te")
+            self.add("Call", "Giulia, a te")
             self.assertEqual(len(w.check()), 1)
+
+    def test_bad_config_mid_call_keeps_the_words_and_the_worker(self):
+        # a config with an unknown profile makes load_settings raise SystemExit, which the live worker's
+        # `except Exception` does not catch: it must not escape check()
+        w = self.watch(["Giulia"])
+        self.config.write_text("{}")
+        with mock.patch.object(wake, "load_settings", side_effect=SystemExit("Unknown profile")):
+            self.add("Call", "Giulia?")
+            self.assertEqual(len(w.check()), 1)
+        # the config is read again once it is valid, even if its mtime did not change in between
+        with mock.patch.object(wake, "load_settings", return_value=Settings(wake_words=["budget"])):
+            self.add("Call", "il budget", start=40.0)
+            self.assertEqual([e["words"] for e in w.check()], [["budget"]])
+
+    def test_words_written_as_a_string_are_not_split_into_letters(self):
+        self.assertEqual(wake.word_list("Giulia, budget  review"), ["Giulia", "budget review"])
+        w = self.watch("Giulia")
+        self.add("Call", "a te la parola")
+        self.assertEqual(w.check(), [])  # "a" is not a wake word
+        self.add("Call", "Giulia?", start=40.0)
+        self.assertEqual(len(w.check()), 1)
 
     def test_no_words_does_not_read_the_transcript(self):
         w = self.watch([])
@@ -112,19 +133,19 @@ class Watch(unittest.TestCase):
             self.assertEqual(w.check(), [])
 
     def test_failing_notification_keeps_the_event(self):
-        w = self.watch(["Pietro"])
+        w = self.watch(["Giulia"])
         w.notify = mock.Mock(side_effect=OSError("no display"))
-        self.add("Call", "Pietro")
+        self.add("Call", "Giulia")
         self.assertEqual(len(w.check()), 1)
         self.assertTrue(self.wake_path.exists())
 
     def test_not_while_you_are_talking(self):
-        w = self.watch(["Pietro"])
+        w = self.watch(["Giulia"])
         self.add("Me", "allora io direi", start=10.0)            # 10–12
-        self.add("Call A", "sì Pietro, giusto", start=11.0)       # overlaps your line
-        self.add("Call A", "Pietro, e quindi?", start=14.0)       # 2 s after you stopped
-        self.add("Call A", "Pietro, ci sei?", start=30.0)         # you have been quiet for a while
-        self.assertEqual([e["text"] for e in w.check()], ["Pietro, ci sei?"])
+        self.add("Call A", "sì Giulia, giusto", start=11.0)       # overlaps your line
+        self.add("Call A", "Giulia, e quindi?", start=14.0)       # 2 s after you stopped
+        self.add("Call A", "Giulia, ci sei?", start=30.0)         # you have been quiet for a while
+        self.assertEqual([e["text"] for e in w.check()], ["Giulia, ci sei?"])
 
     def test_notification_says_only_wake(self):
         self.assertEqual(wake.message({"words": ["x"], "speaker": "Marco", "text": "secret plan"}), ("Taccuino", "Wake"))
@@ -134,16 +155,16 @@ class TrayBalloon(unittest.TestCase):
     def test_new_events_shown_once_old_ones_never(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "wake.json"
-            p.write_text(json.dumps({"t": 100.0, "words": ["Pietro"], "speaker": "Call", "text": "old"}))
+            p.write_text(json.dumps({"t": 100.0, "words": ["Giulia"], "speaker": "Call", "text": "old"}))
             c = tray.TrayController(d, read_state=lambda: None, control_path=Path(d) / "control", wake_path=p)
             c.poll(now=200.0)
             self.assertIsNone(c.take_balloon())  # from before the tray started
-            p.write_text(json.dumps({"t": 300.0, "words": ["Pietro"], "speaker": "Marco", "text": "Pietro?"}))
+            p.write_text(json.dumps({"t": 300.0, "words": ["Giulia"], "speaker": "Marco", "text": "Giulia?"}))
             c.poll(now=301.0)
             self.assertEqual(c.take_balloon(), ("Taccuino", "Wake"))
             c.poll(now=302.0)
             self.assertIsNone(c.take_balloon())
-            p.write_text(json.dumps({"t": 400.0, "words": ["Pietro"], "speaker": "Marco", "text": "late"}))
+            p.write_text(json.dumps({"t": 400.0, "words": ["Giulia"], "speaker": "Marco", "text": "late"}))
             c.poll(now=400.0 + tray.WAKE_MAX_AGE + 1)
             self.assertIsNone(c.take_balloon())  # too old by the time the tray saw it
 
@@ -153,9 +174,9 @@ class Command(unittest.TestCase):
         s = Settings()
         with mock.patch.object(cli, "save_settings") as save:
             self.assertIn("no wake words", cli.wake_command(s, []))
-            cli.wake_command(s, ["Pietro,budget", "budget  review", "Pietro"])
-            self.assertEqual(s.wake_words, ["Pietro", "budget", "budget review"])
-            self.assertIn("Pietro, budget, budget review", cli.wake_command(s, []))
+            cli.wake_command(s, ["Giulia,budget", "budget  review", "Giulia"])
+            self.assertEqual(s.wake_words, ["Giulia", "budget", "budget review"])
+            self.assertIn("Giulia, budget, budget review", cli.wake_command(s, []))
             cli.wake_command(s, ["off"])
             self.assertEqual(s.wake_words, [])
             self.assertEqual(save.call_count, 2)

@@ -43,6 +43,13 @@ def find(text: str, words: list[str]) -> list[str]:
     return out
 
 
+def word_list(value) -> list[str]:
+    """`wake_words` as a list: a hand-written string ("Anna, budget") is split at commas, not into letters."""
+    if isinstance(value, str):
+        value = value.split(",")
+    return [" ".join(str(w).split()) for w in (value or []) if str(w).strip()]
+
+
 class WakeWatch:
     def __init__(self, lt, settings, wake_path: Path = WAKE_PATH, config_path: Path = CONFIG_PATH,
                  notify=None, clock=time.time):
@@ -52,7 +59,7 @@ class WakeWatch:
         self.wake_path, self.config_path = wake_path, config_path
         self.notify = notify or platforms.notify
         self.clock = clock
-        self.words: list[str] = [w for w in (settings.wake_words or []) if str(w).strip()]
+        self.words: list[str] = word_list(settings.wake_words)
         self.cooldown = float(settings.wake_cooldown_seconds)
         self._cfg_mtime = self._mtime()
         # lines already read; a worker restarted mid-call (or words added mid-call) does not ring for old lines.
@@ -70,13 +77,12 @@ class WakeWatch:
         """`taccuino wake …` during a call takes effect at once."""
         m = self._mtime()
         if m != self._cfg_mtime:
-            self._cfg_mtime = m
             try:
                 s = load_settings()
-                self.words = [w for w in (s.wake_words or []) if str(w).strip()]
-                self.cooldown = float(s.wake_cooldown_seconds)
-            except Exception:  # noqa: BLE001  a half-written config: keep the old words
-                pass
+                words, cooldown = word_list(s.wake_words), float(s.wake_cooldown_seconds)
+            except (Exception, SystemExit):  # noqa: BLE001  half-written config or bad profile (SystemExit):
+                return  # keep the old words and read it again at the next check; never stop the live worker
+            self._cfg_mtime, self.words, self.cooldown = m, words, cooldown
 
     def check(self) -> list[dict]:
         self._reload()
