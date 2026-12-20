@@ -44,3 +44,25 @@ def uninstall_service() -> None:
     UNIT.unlink(missing_ok=True)
     subprocess.run(["systemctl", "--user", "daemon-reload"])
     print("Service removed")
+
+
+def service_log(lines: int = 200) -> str:
+    """The last `lines` lines of the daemon's log (the systemd user journal)."""
+    try:
+        r = subprocess.run(["journalctl", "--user", "-u", "taccuino", "-n", str(lines), "--no-pager", "-o", "short-iso"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return r.stdout if r.returncode == 0 else ""
+
+
+def run_installer(repo: str, ref: str, env: dict) -> bool:
+    """Re-runs install.sh at `ref` in this terminal (files in use can be replaced on Linux). False = ran here."""
+    import os
+    url = f"https://raw.githubusercontent.com/{repo}/{ref}/install.sh"
+    fetch = f"curl -LsSf {url}" if shutil.which("curl") else f"wget -qO- {url}"
+    r = subprocess.run(["sh", "-c", f"{fetch} | sh"],
+                       env={**os.environ, "TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env})
+    if r.returncode:
+        sys.exit(f"the installer failed (exit {r.returncode})")
+    return False

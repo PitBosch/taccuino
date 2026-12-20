@@ -31,6 +31,11 @@
   taccuino download               downloads the models (ASR + diarization) and the native library if needed
   taccuino parakeet-build         builds the native library from source instead (git + cmake + a compiler)
   taccuino config [KEY [VALUE]]   shows/changes the settings
+  taccuino version [--check]      installed version (with --check: asks GitHub for the latest release)
+  taccuino update [--yes]         upgrades to the latest release (re-runs the installer; settings and notes stay)
+  taccuino send-diagnostic ["note"] [--yes|--save]
+                                  shows a short report (versions, hardware, last crash, log tail; never audio or
+                                  transcripts) and sends it to the developers only if you confirm; --save: zip only
 
 The old Italian command names (riassumi, chiedi, sottotitoli, vocabolario) still work.
 """
@@ -53,7 +58,8 @@ from . import pause as pause_mod
 from .config import CONTROL_PATH, DATA_DIR, MEETINGS_DIR, STATE_PATH, load_settings, save_settings
 
 # old Italian command names, kept so scripts and habits keep working
-ALIASES = {"riassumi": "recap", "chiedi": "ask", "sottotitoli": "captions", "vocabolario": "vocabulary"}
+ALIASES = {"riassumi": "recap", "chiedi": "ask", "sottotitoli": "captions", "vocabolario": "vocabulary",
+           "diagnostic": "send-diagnostic"}
 
 
 def _state():
@@ -119,6 +125,16 @@ def main(argv=None):
     p.add_argument("--no-summary", action="store_true")
     sub.add_parser("summarize").add_argument("dir")
     c = sub.add_parser("config"); c.add_argument("key", nargs="?"); c.add_argument("value", nargs="?")
+    sub.add_parser("version").add_argument("--check", action="store_true")
+    u = sub.add_parser("update"); u.add_argument("--yes", action="store_true")
+    u.add_argument("--ref", default="", help="install this tag or branch instead of the latest release")
+    d = sub.add_parser("send-diagnostic", aliases=["diagnostic"])
+    d.add_argument("note", nargs="*", help="what happened, in a few words (optional)")
+    d.add_argument("--yes", action="store_true", help="send without asking (the report is still printed)")
+    d.add_argument("--save", action="store_true", help="only save the zip, send nothing")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["send"] and argv[1:2] in (["diagnostic"], ["diagnostics"]):  # `taccuino send diagnostic`
+        argv = ["send-diagnostic", *argv[2:]]
     a = ap.parse_args(argv)
     a.cmd = ALIASES.get(a.cmd, a.cmd)
     if IS_WIN and not sys.flags.utf8_mode and a.cmd not in ("daemon", "process"):
@@ -218,6 +234,9 @@ def main(argv=None):
             if mem_parts:
                 print(f"memory: {', '.join(mem_parts)}")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
+        from .updates import startup_notices
+        for n in startup_notices(s):
+            print(n)
 
     elif a.cmd == "pause":
         try:
@@ -326,6 +345,24 @@ def main(argv=None):
     elif a.cmd == "summarize":
         from .pipeline import resummarize
         resummarize(Path(a.dir).expanduser(), s)
+
+    elif a.cmd == "version":
+        from .updates import available, current_version, fetch_latest
+        print(f"taccuino {current_version()}")
+        if a.check:
+            try:
+                latest = fetch_latest(timeout=10)
+            except Exception as e:
+                sys.exit(f"could not reach GitHub: {e}")
+            print(f"latest release: {latest or 'none'}" + ("  →  taccuino update" if available(latest) else ""))
+
+    elif a.cmd == "update":
+        from .updates import update
+        update(a.yes, a.ref)
+
+    elif a.cmd == "send-diagnostic":
+        from .diagnostics import run as diagnose
+        diagnose(s, " ".join(a.note), a.yes, a.save)
 
     elif a.cmd == "config":
         from dataclasses import asdict

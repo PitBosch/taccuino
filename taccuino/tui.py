@@ -328,6 +328,9 @@ class TUI(Console):
         st = self._state()
         if not st:
             print(DIM("  ⎿  ") + "\033[31mthe daemon is not running:\033[0m taccuino install-service")
+        from .updates import startup_notices
+        for n in startup_notices():
+            print(DIM("  ⎿  ") + n)
         mdir, st = self.meeting()
         if st and st["recording"] and mdir:
             behind = (time.time() - st["since"]) - self._lt(mdir).cursor
