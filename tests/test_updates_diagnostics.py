@@ -26,6 +26,14 @@ class ReleaseTags(unittest.TestCase):
         self.assertFalse(updates.available(None, "0.1.0"))
         self.assertFalse(updates.available("v0.2.0", "0.0.0.dev1"))  # unknown local version: stay quiet
 
+    def test_pre_release_newer_than_latest_says_so(self):
+        import io
+        with mock.patch.object(updates, "fetch_latest", return_value="v0.1.0"), \
+                mock.patch.object(updates, "current_version", return_value="0.2.2"), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            updates.update(yes=True)
+        self.assertIn("newer than the latest release (v0.1.0)", out.getvalue())
+
     def test_release_candidate_is_told_about_the_final_release(self):
         self.assertTrue(updates.available("v0.2.0", "0.2.0rc1"))
         self.assertTrue(updates.available("v0.3.0", "0.2.0rc1"))

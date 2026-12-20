@@ -73,7 +73,7 @@ class Watch(unittest.TestCase):
         self.add("Call A", "Giulia, cosa ne pensi?", start=10.0)
         events = w.check()
         self.assertEqual(len(events), 1)
-        self.assertEqual(self.sent, [("Taccuino", "Wake")])  # nothing from the call on screen
+        self.assertEqual(self.sent, [("Taccuino", "Wake: Giulia")])  # the word heard, nothing from the call
         self.assertEqual(set(json.loads(self.wake_path.read_text(encoding="utf-8"))), {"t", "words"})
         logged = [json.loads(l) for l in (self.mdir / "wake.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(logged[0]["words"], ["Giulia"])
@@ -147,8 +147,11 @@ class Watch(unittest.TestCase):
         self.add("Call A", "Giulia, ci sei?", start=30.0)         # you have been quiet for a while
         self.assertEqual([e["text"] for e in w.check()], ["Giulia, ci sei?"])
 
-    def test_notification_says_only_wake(self):
-        self.assertEqual(wake.message({"words": ["x"], "speaker": "Marco", "text": "secret plan"}), ("Taccuino", "Wake"))
+    def test_notification_shows_the_word_not_the_call(self):
+        title, body = wake.message({"words": ["budget review", "Giulia"], "speaker": "Marco", "text": "secret plan"})
+        self.assertEqual((title, body), ("Taccuino", "Wake: budget review, Giulia"))
+        self.assertNotIn("Marco", body)
+        self.assertNotIn("secret", body)
 
 
 class TrayBalloon(unittest.TestCase):
@@ -161,7 +164,7 @@ class TrayBalloon(unittest.TestCase):
             self.assertIsNone(c.take_balloon())  # from before the tray started
             p.write_text(json.dumps({"t": 300.0, "words": ["Giulia"], "speaker": "Marco", "text": "Giulia?"}))
             c.poll(now=301.0)
-            self.assertEqual(c.take_balloon(), ("Taccuino", "Wake"))
+            self.assertEqual(c.take_balloon(), ("Taccuino", "Wake: Giulia"))
             c.poll(now=302.0)
             self.assertIsNone(c.take_balloon())
             p.write_text(json.dumps({"t": 400.0, "words": ["Giulia"], "speaker": "Marco", "text": "late"}))

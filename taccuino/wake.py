@@ -6,8 +6,8 @@ participants that contains one of `wake_words` it:
   - appends the event to `<meeting>/wake.jsonl` (kept with the meeting),
   - writes its time to `<data>/wake.json`, which the Windows tray shows as a balloon,
   - calls `platforms.notify` (Linux: `notify-send`).
-Taccuino never plays sounds: the notification is always silent and only says "Wake" (no text from the call, no
-names: the screen may be shared). Your own lines ("Me") never wake you, nor does a remote line said while you are
+Taccuino never plays sounds: the notification is always silent and says "Wake: " with the word heard (no text from
+the call, no speaker: the screen may be shared). Your own lines ("Me") never wake you, nor does a remote line said while you are
 talking (your line overlaps it or ended less than TALKING_GRACE seconds before).
 Matching ignores case, accents and punctuation; a phrase ("budget review") matches as a sequence of whole words.
 """
@@ -141,9 +141,10 @@ class WakeWatch:
 
 
 def message(ev: dict) -> tuple[str, str]:
-    """Title and text of the notification: always the same two words. Nothing said in the call, no names, no
-    wake word: the screen may be shared, and notifications stay in the system's history."""
-    return "Taccuino", "Wake"
+    """Title and text of the notification: "Wake" and the word(s) heard, which you chose yourself. Nothing said in
+    the call and no speaker: the screen may be shared, and notifications stay in the system's history."""
+    words = ", ".join(str(w) for w in ev.get("words") or [])[:80]
+    return "Taccuino", f"Wake: {words}" if words else "Wake"
 
 
 def read_event(path: Path = WAKE_PATH) -> dict | None:

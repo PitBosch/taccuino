@@ -33,10 +33,24 @@ def install_service() -> None:
     UNIT.parent.mkdir(parents=True, exist_ok=True)
     path = ":".join(dict.fromkeys([str(Path(exe).parent), *llm.bin_dirs(s),
                                    str(Path.home() / ".local/bin"), "/usr/local/bin", "/usr/bin", "/bin"]))
+    was_running = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "taccuino.service"]).returncode == 0
     UNIT.write_text(SERVICE.format(exe=exe, path=path))
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
     subprocess.run(["systemctl", "--user", "enable", "--now", "taccuino.service"], check=True)
     print(f"Installed {UNIT}\nLogs: journalctl --user -u taccuino -f")
+    if was_running:  # re-running the installer upgrades the files, but `enable --now` leaves the old daemon running
+        _restart_unless_recording()
+
+
+def _restart_unless_recording() -> None:
+    from ...cli import _state  # imported here: config imports platforms
+    st = _state() or {}
+    if st.get("recording"):
+        print("A call is being recorded: the daemon keeps the old version until you restart it after the call\n"
+              "  systemctl --user restart taccuino")
+        return
+    subprocess.run(["systemctl", "--user", "restart", "taccuino.service"], check=True)
+    print("Daemon restarted on the new version")
 
 
 def uninstall_service() -> None:

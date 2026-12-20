@@ -144,7 +144,10 @@ def update(yes: bool = False, ref: str = "") -> None:
         if not ref:
             sys.exit("No release found on GitHub.")
         if not available(ref, cur):
-            print(f"Taccuino {cur} is up to date (latest release: {ref}).")
+            if (c := _installed(cur)) and (*parse(ref), 1) < c:
+                print(f"Taccuino {cur} is newer than the latest release ({ref}): nothing to upgrade.")
+            else:
+                print(f"Taccuino {cur} is up to date (latest release: {ref}).")
             return
     print(f"Taccuino {cur} → {ref}. The installer runs again; your settings, models, meetings and notes stay.")
     if not yes:

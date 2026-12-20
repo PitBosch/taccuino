@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-21
+
+Pre-release; everything in 0.2.2 below, plus:
+
+- Re-running the Linux installer to upgrade now restarts the daemon on the new version (it kept running the old one
+  until the next login); a call being recorded is never cut: you are told to restart after it.
+- The wake-word notification says which word was heard ("Wake: Giulia"); still nothing said in the call, no speaker.
+- `taccuino update` on a pre-release newer than the latest release says so instead of "up to date".
+
 ## [0.2.2] - 2026-12-20
 
 Pre-release; everything in 0.2.1 below, plus:

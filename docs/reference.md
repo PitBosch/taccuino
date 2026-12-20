@@ -53,8 +53,8 @@ For the whole call the daemon runs a **live worker** (a separate process, with t
 `taccuino wake Anna "budget review"` sets the words (comma-separated also works; `taccuino wake` shows them,
 `taccuino wake off` clears them). During the call the live worker checks every sentence committed to the live
 transcript, about once a second: when a **remote participant** says one of the words you get a **silent**
-notification that only says "Wake". It never shows the sentence, the speaker or the word, so it is harmless if your
-screen is shared and leaves nothing from the call in the system's notification history. Your own lines ("Me") never
+notification that says "Wake: " and the word heard (a word you chose). It never shows the sentence or the speaker, so
+it is harmless if your screen is shared and leaves nothing from the call in the system's notification history. Your own lines ("Me") never
 trigger it, and neither does a remote line said while you are talking (your line overlaps it or ended less than 3 s
 before): you are already in the conversation.
 

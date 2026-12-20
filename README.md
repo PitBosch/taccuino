@@ -142,8 +142,8 @@ Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-
    Windows and on Linux desktops a tray icon shows the state (green listening, red recording, amber paused) with the
    same actions.
 7. **Wake words**: `taccuino wake YourName "your project"` and you get a silent notification when someone in the call
-   says one of them while you are not talking (a tray balloon on Windows, a desktop notification on Linux; it only says
-   "Wake", nothing from the call).
+   says one of them while you are not talking (a tray balloon on Windows, a desktop notification on Linux; it says
+   "Wake: " and the word heard, nothing from the call).
 
 Taccuino **never plays any sound**. Notes are written in the language spoken in the meeting.
 
