@@ -123,6 +123,44 @@ class WindowsProbeGuard(unittest.TestCase):
         with self.assertRaises(OSError):
             failing()
 
+    def test_failed_init_does_not_grow_a_traceback(self):
+        # the daemon polls every 2 s for days: re-raising the one init exception would chain a traceback (and the
+        # frames it holds) onto it at every poll
+        failing = wdetect.Background(lambda: {1}, init=lambda: (_ for _ in ()).throw(OSError("no COM")), timeout=1)
+        depths = []
+        for _ in range(20):
+            try:
+                failing()
+            except OSError as e:
+                tb, n = e.__traceback__, 0
+                while tb:
+                    tb, n = tb.tb_next, n + 1
+                depths.append(n)
+        self.assertEqual(len(set(depths)), 1, depths)
+
+    @unittest.skipUnless(sys.platform == "win32", "real WASAPI calls: Windows only")
+    def test_real_wasapi_probe_runs(self):
+        # exercises the ctypes COM code for real (vtable slots, signatures): a wrong slot shows up as an access
+        # violation. CI runners have no audio device, so this only proves the calls are well formed.
+        import threading
+        out = {}
+
+        def run():
+            try:
+                wdetect._com_init()
+                out["pids"] = wdetect._wasapi_capture_pids()
+            except OSError as e:
+                out["error"] = e
+        t = threading.Thread(target=run)
+        t.start()
+        t.join(10)
+        err = out.get("error")
+        if err is not None and "access violation" not in str(err).lower():
+            self.skipTest(f"audio service not usable here: {err}")
+        self.assertIsNone(err)
+        self.assertIsInstance(out["pids"], set)
+        self.assertNotIn(0, out["pids"])
+
     def test_probe_timeout_falls_back_to_registry(self):
         with mock.patch.object(wdetect, "_win_entries", return_value=[("MSTeams_8wekyb3d8bbwe", False, 5, 0)]), \
              mock.patch.object(wdetect, "_capture_pids", return_value=None):

@@ -218,8 +218,9 @@ class Background:
             job = self._jobs.get()
             try:
                 if init_error is not None:
-                    raise init_error
-                job.result = self.fn()
+                    job.error = init_error  # not raised here: see __call__
+                else:
+                    job.result = self.fn()
             except BaseException as e:  # noqa: BLE001
                 job.error = e
             finally:
@@ -237,7 +238,9 @@ class Background:
         if not job.done.wait(self.timeout):
             return None
         if job.error is not None:
-            raise job.error
+            # a failed init hands the same exception to every call: raising it as is would chain one more
+            # traceback (holding this frame) onto it at every daemon poll, forever
+            raise job.error.with_traceback(None)
         return job.result
 
 
