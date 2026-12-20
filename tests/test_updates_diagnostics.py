@@ -70,6 +70,17 @@ class Notice(unittest.TestCase):
 
 
 class Redact(unittest.TestCase):
+    def test_masks_a_vault_found_automatically(self):
+        # real case: vault_path empty (found by find_vault), the journal line showed the vault's folder name
+        s = Settings()
+        vault = Path.home() / "my-brain"
+        text = (f"vault {vault}: 1200 candidate terms (0.6s), passing them to Haiku\n"
+                "vault ~/my-brain: 1200 candidate terms\n")
+        with mock.patch("taccuino.vocab.find_vault", return_value=vault):
+            out = diagnostics.redact(text, s)
+        self.assertNotIn("my-brain", out)
+        self.assertIn("vault <vault>: 1200 candidate terms", out)
+
     def test_masks_paths_user_emails_and_quoted_text(self):
         s = Settings()
         home = str(Path.home())

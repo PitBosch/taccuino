@@ -70,6 +70,7 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _QUOTED = re.compile(r'"[^"\n]{1,200}"')
 # what follows a notes/vault folder is a project folder and a meeting title ("written <notes>/ACME/… Kickoff.md")
 _UNDER = re.compile(r"(<notes>|<vault>)[\\/][^\n]*")
+_VAULT_LINE = re.compile(r"(\bvault )[^\n:]+:(?= \d+ candidate terms)")
 # log lines that carry meeting content: the folder chosen for live notes, the LLM's reason for a split
 _CONTENT = [re.compile(r"(live notes: [^\n]*?→ )[^\n]*"), re.compile(r"(split at [\d:]+: )[^\n]*")]
 
@@ -83,12 +84,20 @@ def redact(text: str, s=None) -> str:
         for attr, label in (("output_dir", "<notes>"), ("vault_path", "<vault>")):
             if v := getattr(s, attr, ""):
                 subs.append((str(v), label))
+        if not getattr(s, "vault_path", ""):  # the vault is usually found automatically: mask that one too
+            try:
+                from .vocab import find_vault
+                if v := find_vault(s):
+                    subs.append((str(v), "<vault>"))
+            except Exception:
+                pass
     subs.append((str(DATA_DIR), "<data>"))
     subs.append((str(Path.home()), "~"))
     for path, label in sorted(subs, key=lambda x: -len(x[0])):  # longest first: <notes> inside ~ wins
         if len(path) > 3:
             for variant in {path, path.replace("\\", "/"), path.replace("/", "\\")}:
                 text = text.replace(variant, label)
+    text = _VAULT_LINE.sub(r"\1<vault>:", text)  # "vault ~/name: N candidate terms", whatever path was logged
     text = _UNDER.sub(r"\1/…", text)
     for rx in _CONTENT:
         text = rx.sub(r"\1…", text)

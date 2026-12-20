@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-20
+
+Pre-release; everything in 0.2.1 below, plus:
+
+- `send-diagnostic` also masks the Obsidian vault when it was found automatically (not set in `vault_path`): its
+  folder name appeared in the vocabulary log lines.
+
 ## [0.2.1] - 2026-12-20
 
 Pre-release (supersedes 0.2.0rc1); not offered by the update check.
