@@ -2,9 +2,9 @@
 
 ## [Unreleased]
 
-## [0.2.0rc1] - 2026-12-20
+## [0.2.1] - 2026-12-20
 
-Pre-release for testing; not offered by the update check.
+Pre-release (supersedes 0.2.0rc1); not offered by the update check.
 
 - Linux tray icon (StatusNotifierItem over D-Bus, no GTK): same coloured dot and actions as on Windows; on by
   default on both systems (KDE, XFCE, GNOME with the AppIndicator extension).
@@ -21,8 +21,8 @@ Pre-release for testing; not offered by the update check.
 - Update notice: once a day the console asks GitHub for the latest release (anonymous read, can be turned off with
   `check_updates`); `taccuino update` re-runs the installer at that release. `taccuino version [--check]`.
 - `taccuino send-diagnostic` (also `taccuino send diagnostic`): a short, masked report (versions, hardware, last
-  crash, log tail; never audio or transcripts), shown in full and saved as a zip to attach to a GitHub issue.
-  Sending it directly is not switched on yet.
+  crash, log tail; never audio or transcripts), shown in full and sent to the project's Sentry only after you
+  answer `y`; `--save` keeps it as a zip instead, `diagnostics_dsn off` never sends.
 - The daemon remembers an unexpected crash and the console offers to report it; `daemon.log` on Windows is rotated.
 
 ## [0.1.0] - 2026-12-12

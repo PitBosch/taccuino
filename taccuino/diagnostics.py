@@ -26,7 +26,7 @@ from pathlib import Path
 from .config import DATA_DIR
 
 # Sentry project of Taccuino. A DSN is public by design: it only allows sending events, never reading them.
-PROJECT_DSN = ""
+PROJECT_DSN = "https://74f5420f5792f2fdd7a5494012253fab@o4512636156379136.ingest.de.sentry.io/4512636177350736"
 CRASH_PATH = DATA_DIR / "last_crash.json"
 OUT_DIR = DATA_DIR / "diagnostics"
 ISSUES_URL = "https://github.com/PitBosch/taccuino/issues/new"

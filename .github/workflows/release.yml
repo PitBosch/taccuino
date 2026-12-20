@@ -41,7 +41,7 @@ jobs:
           awk -v v="$v" '$0 ~ "^## \\[?"v"\\]?" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           sed "s/TACCUINO_REF=master/TACCUINO_REF=$GITHUB_REF_NAME/" Install-Taccuino.cmd > dist/Install-Taccuino.cmd
           grep -q "TACCUINO_REF=$GITHUB_REF_NAME" dist/Install-Taccuino.cmd
-          # vX.Y.Z is a release; anything with a suffix (v0.2.0rc1, v0.2.0.dev1) is a pre-release, so it never
-          # becomes "latest" (README link, Install-Taccuino.cmd) and the update check skips it.
-          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then kind=--latest; else kind=--prerelease; fi
+          # Every release is published as a pre-release for now: it never becomes "latest" (README link,
+          # Install-Taccuino.cmd) and the update check skips it. Promote one by hand on GitHub when it is confirmed.
+          kind=--prerelease
           gh release create "$GITHUB_REF_NAME" dist/* --title "Taccuino $GITHUB_REF_NAME" --notes-file notes.md $kind

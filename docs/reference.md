@@ -231,7 +231,7 @@ from the re-transcription, so the subtitles (from the live transcript) may diffe
 | `wake_words` / `wake_cooldown_seconds` | `[]` / 120 | see [Wake words](#wake-words); set them with `taccuino wake` |
 | `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
 | `check_updates` | true | once a day the console asks GitHub for the latest release (see [Updates and diagnostics](#updates-and-diagnostics)) |
-| `diagnostics_dsn` | — | where `send-diagnostic` sends the report (default: the project's Sentry, `PROJECT_DSN` in `diagnostics.py`; while that is empty the report is only saved as a zip); `off` = only save the zip |
+| `diagnostics_dsn` | — | where `send-diagnostic` sends the report (default: the project's Sentry, `PROJECT_DSN` in `diagnostics.py`); `off` = only save the zip |
 
 ## Updates and diagnostics
 
