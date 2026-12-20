@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Wake words: `taccuino wake YourName "your project"` gives a silent notification (tray balloon on Windows,
+  `notify-send` on Linux) when a remote participant says one of them during a call while you are not talking. The
+  notification only says "Wake": no text from the call, safe when the screen is shared.
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

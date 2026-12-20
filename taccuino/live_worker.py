@@ -174,6 +174,9 @@ def run(mdir: str):
                 ev.clear()
         threading.Thread(target=go, daemon=True).start()
 
+    from .wake import WakeWatch
+    wake = WakeWatch(lt, s)
+    last_wake = 0.0
     lt.beat()
     lt.load()
     print(f"live: streaming transcription of {Path(mdir).name}", flush=True)
@@ -191,6 +194,12 @@ def run(mdir: str):
             continue
         if trailing < 0.3:
             last_speech = time.time()
+        if time.time() - last_wake >= 1.0:
+            last_wake = time.time()
+            try:
+                wake.check()
+            except Exception as e:  # noqa: BLE001  never let the wake words stop the transcription
+                print(f"wake: {e}", flush=True)
         if not cleaning.is_set() and Cleaner(lt).due(last_speech):
             bg(cleaning, Cleaner(lt).run)
         if notes.due() and not noting.is_set() and not cleaning.is_set():
