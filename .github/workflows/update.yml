@@ -97,9 +97,9 @@ jobs:
           if (($u -join "`n") -notmatch 'new window') { throw 'the installer was not started in a new window' }
           $logf = "$env:TACCUINO_HOME\update.log"
           function Last { if (Test-Path $logf) { (Get-Content $logf | Select-Object -Last 1) } }
-          for ($i = 0; $i -lt 600 -and (Last) -notmatch '^(ok|failed)'; $i++) { Start-Sleep 1 }
+          for ($i = 0; $i -lt 600 -and "$(Last)" -notmatch '^(ok|failed)'; $i++) { Start-Sleep 1 }
           "--- update.log"; Get-Content $logf; "---"
-          if ((Last) -notmatch '^ok ') { throw 'the upgrade did not succeed' }
+          if ("$(Last)" -notmatch '^ok ') { throw 'the upgrade did not succeed' }
           # the installer ran only after the program that kept the install busy had exited
           $m = [regex]::Match((Get-Content $logf -Raw), 'nothing in use at (\S+):')
           if (-not $m.Success) { throw 'no wait step in update.log' }
@@ -118,6 +118,10 @@ jobs:
         if: always()
         shell: powershell
         run: |
+          # a failed run can leave the daemon or the test program running: they would keep the files in use
+          Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -match 'uv\\tools\\taccuino|taccuino\.exe' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          Start-Sleep 2
           & .\install.ps1 -Uninstall
 
   linux:
@@ -141,7 +145,8 @@ jobs:
           taccuino send-diagnostic "ci preview" --save | tee d.txt
           grep -q 'Nothing was sent' d.txt
           grep -q 'note: ci preview' d.txt
-          if grep -q "$HOME" d.txt; then echo "home folder not masked"; exit 1; fi
+          # the report is everything before the local "Saved <path>" line
+          if sed '/^Saved /,$d' d.txt | grep -q "$HOME"; then echo "home folder not masked"; exit 1; fi
           ls "$TACCUINO_HOME"/diagnostics/*.zip
           taccuino daemon > daemon.out 2>&1 &
           for i in $(seq 60); do taccuino status | grep -q 'not running' || break; sleep 1; done
