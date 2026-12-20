@@ -17,7 +17,7 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   ffmpeg_hint                          how to install ffmpeg
   native_lib_name, build_hint          Parakeet library file name and how to install git/cmake/a compiler
   native_platform, cpu_simd()          name of the prebuilt library for this OS and the SIMD level the CPU runs
-  tray_supported, run_tray(controller)  Windows tray icon (`taccuino.tray.TrayController` supplies state and menu); Linux: unsupported
+  tray_supported, run_tray(controller)  tray icon (`taccuino.tray.TrayController` supplies state and menu): Win32 / StatusNotifierItem on D-Bus
   system_language()                    two-letter language of the user's locale (proposed by `taccuino setup`)
 
 Adding an operating system only takes a new folder with this interface.
