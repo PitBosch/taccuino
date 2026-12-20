@@ -234,7 +234,7 @@ class Daemon:
                 self.stop("(microphone free)")
 
     def _maybe_start_tray(self):
-        """Windows tray icon in its own process (a crash there never touches the recording)."""
+        """Tray icon (Windows, Linux desktops) in its own process (a crash there never touches the recording)."""
         if not (self.s.tray and platforms.tray_supported):
             return
         if self.tray is None or self.tray.poll() is not None:

@@ -115,14 +115,19 @@ Choices, on purpose:
 - `taccuino status` and the console status bar show `⏸ paused until 15:30` or `○ skipping this call`. `state.json` has
   `paused`, `pause_until` and `skipping`.
 
-### Tray icon (Windows)
+### Tray icon
 
 The daemon starts `taccuino tray` (its own small process, so a bug there cannot touch the recording) when the `tray`
-setting is true (default on Windows; `taccuino config tray false` turns it off). A coloured dot: green listening, red
+setting is true (the default; `taccuino config tray false` turns it off). A coloured dot: green listening, red
 recording, amber paused or skipping, grey daemon not running. Menu (click): Pause 1 hour, Skip this call, Resume, Open
 notes folder, Quit Taccuino. The tray only reads `state.json` and writes the same control file as the CLI. It exits
-when the daemon is gone. It is plain `ctypes` (Shell_NotifyIcon), no pystray/Pillow: no extra dependency. On Linux
-`taccuino tray` says it is unsupported.
+when the daemon is gone.
+
+- **Windows**: plain `ctypes` (Shell_NotifyIcon), no pystray/Pillow: no extra dependency.
+- **Linux**: a StatusNotifierItem on the session D-Bus (through `jeepney`, pure Python, no GTK). KDE, XFCE, LXQt and
+  Cinnamon show it; GNOME needs the AppIndicator extension (on by default on Ubuntu). Without a desktop session bus
+  the daemon does not start it. A `config.json` saved before this version may hold `"tray": false` (the old Linux
+  default): `taccuino config tray true` turns it on.
 
 ## Console
 
@@ -180,7 +185,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `llm_bin` | — | path of the `codex`/`gemini`/`opencode` executable (default: found on PATH) |
 | `claude_bin` | found on PATH | path of the `claude` executable |
 | `llm_extra_prompt` | — | extra instructions for the notes (`claude_extra_prompt`, its older name, is still read) |
-| `auto_detect` / `tray` | true / true on Windows | automatic recording; Windows tray icon (see [Pause and skip](#pause-and-skip)) |
+| `auto_detect` / `tray` | true / true | automatic recording; tray icon on Windows and Linux desktops (see [Tray icon](#tray-icon)) |
 | `ignore_apps` | ffmpeg, obs… | apps that open the microphone without being meetings |
 | `start_delay` / `stop_delay` | 5 s / 20 s | detection hysteresis |
 | `min_meeting_seconds` | 60 | below this duration the recording is discarded |
