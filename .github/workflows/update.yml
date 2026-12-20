@@ -37,6 +37,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $v = taccuino version --check 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
           $v
+          if (($v -join "`n") -match 'rate limit') { Write-Host '::warning::GitHub API rate limit on this runner: check skipped'; $global:LASTEXITCODE = 0; exit 0 }
           if ($code -ne 0) { throw "version --check exit $code" }
           if (($v -join "`n") -notmatch 'latest release: v\d+\.\d+\.\d+') { throw 'no release read from GitHub' }
           $installed = ($v[0] -split ' ')[1]; $latest = [regex]::Match(($v -join "`n"), 'latest release: v(\S+)').Groups[1].Value
@@ -88,18 +89,23 @@ jobs:
           taccuino status
           if (((taccuino status) -join '') -match 'not running') { Get-Content "$env:TACCUINO_HOME\daemon.log" -Tail 50; throw 'daemon did not start' }
           # a program from the install that stays open for 25 s more (like a captions window): the installer must wait
-          $busy = Start-Process -FilePath "$tool\Scripts\python.exe" -ArgumentList '-c', '"import time; time.sleep(25)"' -WindowStyle Hidden -PassThru
+          $busy = Start-Process -FilePath "$tool\Scripts\python.exe" -ArgumentList '-c', '"import time; time.sleep(40)"' -WindowStyle Hidden -PassThru
           $u = taccuino update --yes --ref $env:BRANCH 2>&1 | ForEach-Object { "$_" }; $code = $LASTEXITCODE
           $u
           if ($code -ne 0) { throw "update exit $code" }
           if (($u -join "`n") -notmatch 'Stopping the daemon') { throw 'the daemon was not stopped' }
           if (($u -join "`n") -notmatch 'new window') { throw 'the installer was not started in a new window' }
           $logf = "$env:TACCUINO_HOME\update.log"
-          for ($i = 0; $i -lt 600 -and -not (Test-Path $logf); $i++) { Start-Sleep 1 }
-          if (-not (Test-Path $logf)) { throw 'the installer did not finish in 10 minutes' }
-          $res = Get-Content $logf -Raw; "update.log: $res"
-          if (-not $busy.HasExited) { throw 'the installer did not wait for the running program' }
-          if (-not $res.Trim().StartsWith('ok ')) { throw "upgrade failed: $res" }
+          function Last { if (Test-Path $logf) { (Get-Content $logf | Select-Object -Last 1) } }
+          for ($i = 0; $i -lt 600 -and (Last) -notmatch '^(ok|failed)'; $i++) { Start-Sleep 1 }
+          "--- update.log"; Get-Content $logf; "---"
+          if ((Last) -notmatch '^ok ') { throw 'the upgrade did not succeed' }
+          # the installer ran only after the program that kept the install busy had exited
+          $m = [regex]::Match((Get-Content $logf -Raw), 'nothing in use at (\S+):')
+          if (-not $m.Success) { throw 'no wait step in update.log' }
+          $ran = [datetime]::Parse($m.Groups[1].Value)
+          "busy program exited at $($busy.ExitTime.ToString('o')), installer started at $($ran.ToString('o'))"
+          if (-not $busy.HasExited -or $busy.ExitTime -gt $ran) { throw 'the installer did not wait for the running program' }
           $du = Get-ChildItem -Recurse -Filter direct_url.json "$tool\Lib\site-packages" | Where-Object { $_.DirectoryName -match 'taccuino-[\d.]+\.dist-info' }
           $url = Get-Content $du.FullName -Raw; "installed from: $url"
           if (-not $url.Contains("/archive/$env:BRANCH.zip")) { throw 'the new version was not installed' }
@@ -128,8 +134,10 @@ jobs:
         run: |
           set -eu
           export PATH="$HOME/.local/bin:$PATH"
-          taccuino version --check | tee v.txt
-          grep -Eq 'latest release: v[0-9]+\.[0-9]+\.[0-9]+' v.txt
+          taccuino version --check > v.txt 2>&1 || true
+          cat v.txt
+          if grep -q 'rate limit' v.txt; then echo "::warning::GitHub API rate limit on this runner: check skipped"
+          else grep -Eq 'latest release: v[0-9]+\.[0-9]+\.[0-9]+' v.txt; fi
           taccuino send-diagnostic "ci preview" --save | tee d.txt
           grep -q 'Nothing was sent' d.txt
           grep -q 'note: ci preview' d.txt

@@ -166,7 +166,7 @@ class Installers(unittest.TestCase):
         self.assertIn("$env:TACCUINO_NO_SERVICE = '1'", ps)
         self.assertIn("$env:TACCUINO_REF = 'v1.2.3'", ps)
         self.assertIn("irm 'https://raw.githubusercontent.com/o/r/v1.2.3/install.ps1' | iex", ps)
-        self.assertLess(ps.index("while ((Busy)"), ps.index("irm "))  # waits for Taccuino to close first
+        self.assertLess(ps.index("while (InUse)"), ps.index("irm "))  # waits for Taccuino to close first
         self.assertIn("finally", ps)  # the window stays open on failure too
 
     def test_linux_failed_download_is_not_an_upgrade(self):

@@ -67,23 +67,41 @@ def _ps(v) -> str:
 
 
 # Runs in its own console after `taccuino update` has exited. Windows cannot replace a file that a running program
-# has open, so it first waits (at most 2 minutes) until no program of this install is running: the daemon, the
-# console, captions, a live worker (every one of them runs an .exe from the tool's venv or taccuino.exe). The result
-# goes to update.log; the window stays open so a failure can be read.
+# has open, and uv deletes the tool's venv before writing the new one: if a file in it is still in use, the deletion
+# stops halfway and leaves a broken install. So it first waits (at most 2 minutes) until nothing of the install is
+# in use (the daemon, the console, captions, a live worker), and gives up without touching it if that never happens.
+# A directory holding an open file or a running program cannot be renamed: that is the test (a process list is not
+# enough: the venv's python.exe runs the base interpreter as a child). Progress and the result go to update.log (the
+# last line is "ok <ref>" or "failed: …"); the window stays open so a failure can be read.
 _UPDATE_PS = r"""
 $venv = @VENV@; $log = @LOG@
-function Busy { @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ExecutablePath -and
-    ($_.ExecutablePath.StartsWith($venv + '\', 'OrdinalIgnoreCase') -or
-     (Split-Path -Leaf $_.ExecutablePath) -ieq 'taccuino.exe') }) }
-$until = (Get-Date).AddMinutes(2)
-while ((Busy).Count -gt 0 -and (Get-Date) -lt $until) {
-    Write-Host 'Waiting for Taccuino to close (daemon, console, captions) ...'; Start-Sleep -Seconds 2 }
-@ENV@
+function Note($m) { Write-Host $m; Add-Content -Path $log -Value $m -Encoding UTF8 }
+function InUse {
+    if (-not (Test-Path -LiteralPath $venv)) { return $false }
+    $probe = "$venv.update-probe"
+    try { [IO.Directory]::Move($venv, $probe) } catch { return $true }
+    for ($i = 0; $i -lt 30; $i++) {
+        try { [IO.Directory]::Move($probe, $venv); return $false } catch { Start-Sleep -Milliseconds 500 } }
+    throw "could not rename $probe back to $venv"
+}
+Set-Content -Path $log -Value "upgrade to @REF@ started $(Get-Date -Format s)" -Encoding UTF8
 try {
+    $until = (Get-Date).AddMinutes(2)
+    while (InUse) {
+        if ((Get-Date) -ge $until) {
+            $p = Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath) $($_.CommandLine)" -match 'taccuino' } |
+                ForEach-Object { "$($_.ProcessId) $($_.ExecutablePath)" }
+            Note "still in use: $($p -join '; ')"
+            throw 'Taccuino is still running: close every Taccuino window, then run taccuino update again'
+        }
+        Write-Host 'Waiting for Taccuino to close (daemon, console, captions) ...'; Start-Sleep -Seconds 2
+    }
+    Note "nothing in use at $(Get-Date -Format o): running the installer"
+@ENV@
     irm @URL@ | iex
-    Set-Content -Path $log -Value "ok $env:TACCUINO_REF" -Encoding UTF8
+    Note "ok $env:TACCUINO_REF"
 } catch {
-    Set-Content -Path $log -Value "failed: $($_.Exception.Message)" -Encoding UTF8
+    Note "failed: $($_.Exception.Message)"
     Write-Host 'The upgrade failed. Close every Taccuino window and run: taccuino update' -ForegroundColor Red
 } finally {
     if (-not $env:TACCUINO_UPDATE_NO_PAUSE) { Read-Host 'Press Enter to close' }
@@ -94,6 +112,7 @@ try {
 def update_script(repo: str, ref: str, env: dict, log) -> str:
     sets = "\n".join(f"$env:{k} = {_ps(v)}" for k, v in {"TACCUINO_REF": ref, "TACCUINO_REPO": repo, **env}.items())
     return (_UPDATE_PS.replace("@VENV@", _ps(sys.prefix)).replace("@LOG@", _ps(log)).replace("@ENV@", sets)
+            .replace("@REF@", ref.replace("'", "").replace('"', "").replace("$", "").replace("`", ""))
             .replace("@URL@", _ps(f"https://raw.githubusercontent.com/{repo}/{ref}/install.ps1")))
 
 
