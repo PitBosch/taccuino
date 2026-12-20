@@ -62,12 +62,9 @@ class WindowsDetect(unittest.TestCase):
 
 
 class Tray(unittest.TestCase):
-    def test_support_flags_and_linux_message(self):
-        self.assertFalse(linux.tray_supported)
+    def test_support_flags(self):
         self.assertTrue(windows.tray_supported)
-        with self.assertRaises(SystemExit) as e:
-            linux.run_tray(None)
-        self.assertIn("only available on Windows", str(e.exception))
+        self.assertIsInstance(linux.tray_supported, bool)  # Linux: only with a session bus and jeepney
 
     def test_win32_structs_and_icon(self):
         import ctypes

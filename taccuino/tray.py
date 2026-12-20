@@ -1,7 +1,8 @@
 """Tray icon logic, independent of the operating system: state.json -> icon and menu, menu click -> control file.
 
-The Win32 layer (`platforms/windows/tray.py`) only draws what `TrayController` tells it. The tray never touches the
-recorder: it reads `state.json` and writes commands to the same control file as the CLI.
+The OS layers (`platforms/windows/tray.py`: Win32, `platforms/linux/tray.py`: StatusNotifierItem on D-Bus) only draw
+what `TrayController` tells them. The tray never touches the recorder: it reads `state.json` and writes commands to
+the same control file as the CLI.
 """
 from __future__ import annotations
 

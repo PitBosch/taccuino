@@ -139,7 +139,8 @@ Published numbers: [model card](https://huggingface.co/nvidia/parakeet-tdt-0.6b-
 5. **Your vocabulary**: names, projects and jargon from a `Vocabulary.md` in your vault boost both the transcription
    and the notes.
 6. **Pause and skip**: `taccuino pause 1h`, `taccuino skip` (deletes the current recording and ignores this call). On
-   Windows a tray icon shows the state (green listening, red recording, amber paused) with the same actions.
+   Windows and on Linux desktops a tray icon shows the state (green listening, red recording, amber paused) with the
+   same actions.
 
 Taccuino **never plays any sound**. Notes are written in the language spoken in the meeting.
 
