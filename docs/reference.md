@@ -48,6 +48,30 @@ For the whole call the daemon runs a **live worker** (a separate process, with t
 
 `taccuino config live_transcribe false` turns all this off. Console and captions read the worker's files.
 
+### Wake words
+
+`taccuino wake Anna "budget review"` sets the words (comma-separated also works; `taccuino wake` shows them,
+`taccuino wake off` clears them). During the call the live worker checks every sentence committed to the live
+transcript, about once a second: when a **remote participant** says one of the words you get a **silent**
+notification that only says "Wake". It never shows the sentence, the speaker or the word, so it is harmless if your
+screen is shared and leaves nothing from the call in the system's notification history. Your own lines ("Me") never
+trigger it, and neither does a remote line said while you are talking (your line overlaps it or ended less than 3 s
+before): you are already in the conversation.
+
+- Matching ignores case, accents and punctuation; a word matches only whole (`Anna` does not match "Annalisa"); a
+  phrase matches as a sequence of words.
+- The same word notifies again only after `wake_cooldown_seconds` (120).
+- Windows: a balloon from the tray icon (so `tray` must be on); Focus / Do not disturb can hide it. Linux:
+  `notify-send` (package `libnotify-bin`), normal urgency (Do not disturb hides it), sound suppressed.
+- Screen sharing is not detected (Windows and Linux offer no reliable signal for it); the notification carries no
+  content, and turning on Do not disturb while presenting hides it.
+- It works on the raw live transcript, so a name the ASR gets wrong is missed: put it in your vocabulary. A sentence
+  is committed at the first pause or after 12 s, so the notification comes a few seconds after the word.
+- Events, with the sentence and who said it, are kept in the meeting folder (`wake.jsonl`), next to the transcript;
+  `<data>/wake.json` (read by the tray) holds only the time and the words.
+- Changes made with `taccuino wake` during a call apply at once. Nothing happens outside a recording (the live
+  worker runs only then), nor with `live_transcribe false`.
+
 ## Back-to-back calls in the same recording
 
 If the microphone is never released between two calls, the recording is a single one. Three ways to split it:
@@ -157,6 +181,7 @@ taccuino setup [--yes] [--model parakeet-q4|turbo-q8-cpu|turbo-int8|turbo-int4|s
                [--profile parakeet|whisper-cpu|xe|npu|cpu]
                [--language it|en|…|auto] [--output-dir DIR] [--download] [--with-diarization] [--service]
 taccuino status | start [title] | stop | pause [DURATION] | resume | skip | split [DIR [MM:SS]] | note "text" | list
+taccuino wake [WORDS…|off]         silent notification when someone in the call says one of WORDS
 taccuino recap [MIN] | ask "question" | captions | vocabulary [--show]
 taccuino process FILE|DIR          processes an audio/video file or a meeting folder
 taccuino summarize DIR             regenerates only Claude's notes
@@ -194,6 +219,7 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `num_speakers` / `cluster_threshold` | -1 / 0.6 | only with `final_transcribe` |
 | `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correction and notes during the call (0 = only at the end / never) |
 | `live_speakers` / `speaker_threshold` | true / 0.55 | distinct "Call A/B…" voices in the live transcript; similarity threshold (higher = more voices) |
+| `wake_words` / `wake_cooldown_seconds` | `[]` / 120 | see [Wake words](#wake-words); set them with `taccuino wake` |
 | `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
 
 ## Harness

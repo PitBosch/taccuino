@@ -16,6 +16,8 @@
   taccuino resume                 automatic recording on again
   taccuino skip                   this call must not be recorded: stops and DELETES the recording in progress and
                                   ignores the microphone until the app releases it
+  taccuino wake [WORDS…|off]      silent notification when someone in the call says one of WORDS (your name, a
+                                  project…; a phrase goes in quotes); no argument: shows them; off: no words
   taccuino tray                   tray icon, Windows and Linux desktops (started by the daemon; `tray` setting)
   taccuino split [DIR [MM:SS]]    no arguments: closes the meeting and opens a new one (back-to-back calls);
                                   with DIR: splits a recording (at MM:SS, or where Haiku decides)
@@ -80,6 +82,28 @@ def _send(cmd: str):
     sys.exit("The daemon did not answer.")
 
 
+def wake_command(s, words: list[str]) -> str:
+    """`taccuino wake`: shows, replaces (`wake Anna "budget review"`) or clears (`wake off`) the wake words.
+    Comma-separated words are split (`wake Anna,budget`). The live worker reads the change at once."""
+    from .wake import word_list
+    if not words:
+        return ("wake words: " + ", ".join(word_list(s.wake_words))) if word_list(s.wake_words) else \
+            'no wake words (e.g. taccuino wake YourName "your project")'
+    if [w.lower() for w in words] in (["off"], ["none"], ["no"]):
+        s.wake_words = []
+        save_settings(s)
+        return "wake words off"
+    out: list[str] = []
+    for w in words:
+        for part in w.split(","):
+            part = " ".join(part.split())
+            if part and part not in out:
+                out.append(part)
+    s.wake_words = out
+    save_settings(s)
+    return f"wake words: {', '.join(out)} (a silent notification when someone in the call says them)"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taccuino", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--profile", help="parakeet | xe | whisper-cpu | npu | cpu")
@@ -111,6 +135,7 @@ def main(argv=None):
     v.add_argument("--vault", default=""); v.add_argument("--show", action="store_true")
     sp = sub.add_parser("split"); sp.add_argument("dir", nargs="?"); sp.add_argument("at", nargs="?")
     sub.add_parser("pause").add_argument("duration", nargs="?", default="")
+    sub.add_parser("wake").add_argument("words", nargs="*")
     for c in ("resume", "skip", "tray"):
         sub.add_parser(c)
     sub.add_parser("start").add_argument("title", nargs="?", default="")
@@ -218,6 +243,12 @@ def main(argv=None):
             if mem_parts:
                 print(f"memory: {', '.join(mem_parts)}")
         print(f"profile: {s.profile} ({s.asr[0].split('/')[-1]} @ {s.asr[1]}), output: {s.output_dir}")
+        from .wake import word_list
+        if word_list(getattr(s, "wake_words", None)):
+            print(f"wake words: {', '.join(word_list(s.wake_words))}")
+
+    elif a.cmd == "wake":
+        print(wake_command(s, a.words))
 
     elif a.cmd == "pause":
         try:

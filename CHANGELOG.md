@@ -6,6 +6,9 @@
   even when the microphone privacy registry does not report the app (seen with the new Teams on a managed
   Windows 11 machine: `taccuino status` showed "nobody" during a call). The probe runs on its own thread with a
   1-second timeout, so a hung audio service leaves the registry check working.
+- Wake words: `taccuino wake YourName "your project"` gives a silent notification (tray balloon on Windows,
+  `notify-send` on Linux) when a remote participant says one of them during a call while you are not talking. The
+  notification only says "Wake": no text from the call, safe when the screen is shared.
 
 ## [0.1.0] - 2026-12-12
 

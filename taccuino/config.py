@@ -28,6 +28,7 @@ CONFIG_PATH = DATA_DIR / "config.json"
 STATE_PATH = DATA_DIR / "state.json"
 CONTROL_PATH = DATA_DIR / "control"
 PAUSE_PATH = DATA_DIR / "pause.json"
+WAKE_PATH = DATA_DIR / "wake.json"  # last wake-word event (read by the tray)
 
 ASR_PROFILES = {
     "parakeet": ("ggml-org/parakeet-tdt-0.6b-v3-q4_0", "CPU"),  # whisper.cpp, weights read from disk: ~200–300 MB of RAM
@@ -112,6 +113,10 @@ class Settings:
     live_speakers: bool = True
     # minimum cosine similarity to call two lines "the same voice" (higher = more voices); calibrate on real calls
     speaker_threshold: float = 0.55
+    # wake words: a silent notification when a remote participant says one of them (your name, a project…);
+    # case, accents and punctuation are ignored. Empty = off. Same word again only after the cooldown.
+    wake_words: list = field(default_factory=list)
+    wake_cooldown_seconds: float = 120.0
 
     # --- Jira (through Claude Code's Atlassian connector) ---
     jira_project: str = ""          # project key (empty = your personal project)

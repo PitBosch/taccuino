@@ -19,6 +19,7 @@ The rest of Taccuino imports only from this module. Each folder exposes the same
   native_platform, cpu_simd()          name of the prebuilt library for this OS and the SIMD level the CPU runs
   tray_supported, run_tray(controller)  tray icon (`taccuino.tray.TrayController` supplies state and menu): Win32 / StatusNotifierItem on D-Bus
   system_language()                    two-letter language of the user's locale (proposed by `taccuino setup`)
+  notify(title, body)                  silent desktop notification (wake words); Windows: shown by the tray, returns False
 
 Adding an operating system only takes a new folder with this interface.
 """
