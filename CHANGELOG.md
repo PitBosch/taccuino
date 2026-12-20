@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- Update notice: once a day the console asks GitHub for the latest release (anonymous read, can be turned off with
+  `check_updates`); `taccuino update` re-runs the installer at that release. `taccuino version [--check]`.
+- `taccuino send-diagnostic` (also `taccuino send diagnostic`): a short, masked report (versions, hardware, last
+  crash, log tail; never audio or transcripts), shown in full and sent to the developers only after you confirm;
+  `--save` keeps it as a zip for a GitHub issue.
+- The daemon remembers an unexpected crash and the console offers to report it; `daemon.log` on Windows is rotated.
+
 ## [0.1.0] - 2026-12-12
 
 First public release.

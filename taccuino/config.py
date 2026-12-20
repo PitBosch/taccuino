@@ -130,6 +130,13 @@ class Settings:
     vault_path: str = ""  # Obsidian vault used for the vocabulary (empty = found automatically)
     vocab_refresh_days: float = 7.0  # every how many days the daemon rebuilds the vocabulary (0 = never)
 
+    # --- updates and diagnostics (see docs/reference.md#updates-and-diagnostics) ---
+    # once a day the console asks GitHub for the latest release (a plain read: nothing about you is sent)
+    check_updates: bool = True
+    # where `taccuino send-diagnostic` sends a report, only when you run it and confirm ("" = the project's default;
+    # "off" = never send, only save the zip)
+    diagnostics_dsn: str = ""
+
     @property
     def asr(self) -> tuple[str, str]:
         model, device = ASR_PROFILES[self.profile]

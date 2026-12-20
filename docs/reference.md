@@ -159,6 +159,8 @@ taccuino download                  downloads the models and, if missing, the nat
 taccuino parakeet-build [--portable avx2|avx512]   builds the native library from source (git, cmake, a C++ compiler)
 taccuino install-service | uninstall-service | quit
 taccuino config [KEY [VALUE]]      shows or changes the settings
+taccuino version [--check] | update [--yes] [--ref TAG]
+taccuino send-diagnostic ["note"] [--yes|--save]   (also: taccuino send diagnostic)
 ```
 
 ## Settings
@@ -190,6 +192,32 @@ taccuino config [KEY [VALUE]]      shows or changes the settings
 | `live_clean_seconds` / `live_notes_minutes` | 900 / 15 | correction and notes during the call (0 = only at the end / never) |
 | `live_speakers` / `speaker_threshold` | true / 0.55 | distinct "Call A/B…" voices in the live transcript; similarity threshold (higher = more voices) |
 | `keep_audio_days` | 14 | 0 = deletes the audio right after processing |
+| `check_updates` | true | once a day the console asks GitHub for the latest release (see [Updates and diagnostics](#updates-and-diagnostics)) |
+| `diagnostics_dsn` | — | where `send-diagnostic` sends the report (default: the project's Sentry, `PROJECT_DSN` in `diagnostics.py`; while that is empty the report is only saved as a zip); `off` = only save the zip |
+
+## Updates and diagnostics
+
+**Updates.** When the console (or `taccuino status`) opens, Taccuino reads `<data>/update_check.json`; if it is older
+than a day it asks the GitHub releases API for the newest `vX.Y.Z` release in the background. This is an anonymous
+read: no identifier, no usage data, nothing about the machine is sent. If a newer release exists, the console shows a
+one-line notice. `taccuino update` stops the daemon and runs the installer again at that tag: settings, models,
+meetings and notes stay, OpenVINO is kept if it was installed, and an install without the start-at-login service
+stays without it. On Windows the installer opens in a new window (the running program cannot replace itself): it
+waits until every Taccuino window (console, captions) is closed, then writes the result to `<data>/update.log`.
+Turn the check off with `taccuino config check_updates false` or
+`TACCUINO_NO_UPDATE_CHECK=1`.
+
+**Logs.** On Windows the daemon writes `<data>/daemon.log` (rotated at 5 MB, one previous file kept); on Linux use
+`journalctl --user -u taccuino`. If the daemon stops on an unexpected error, its traceback is kept in
+`<data>/last_crash.json` and the console suggests sending a report.
+
+**`taccuino send-diagnostic`.** Prints a short report: Taccuino/Python/OS versions, RAM and CPU level, profile and
+model, harness name, the last crash and the last 200 lines of the daemon log. Home folder, user name, notes and vault
+paths and what follows them (project folders, note titles), the computer's name, e-mail addresses and quoted text
+(such as meeting titles) are masked; audio, transcripts and notes are never
+included. Nothing is sent until you answer `y`; then the report goes to the project's Sentry and you get a report id.
+With `--save` (or `diagnostics_dsn = off`, or if sending fails) it is saved as a zip in `<data>/diagnostics/` to attach
+to a [GitHub issue](https://github.com/PitBosch/taccuino/issues/new). Nothing is ever sent automatically.
 
 ## Harness
 
